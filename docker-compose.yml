@@ -21,7 +21,7 @@ services:
             device_ids: ['0', '1']
             capabilities: [gpu]
     environment:
-    - LLAMA_SPEC_SAMPLE_TEMP=1.0
+    - LLAMA_SPEC_SAMPLE_TEMP=0
     - LLAMA_SPEC_DRAFT_TOPK=20
     command: >
       --models-preset /models/models.ini
