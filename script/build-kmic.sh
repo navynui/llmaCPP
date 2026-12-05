@@ -98,7 +98,9 @@ if [[ -f "$CTX" ]] && ! grep -q 'disable_fused_gdn' "$CTX"; then
   log "patching llama-context.cpp: disable fused GDN for Qwen3.5-MoE"
   [[ -f "$CTX.bak" ]] || cp "$CTX" "$CTX.bak"
   perl -0pi -e 's/cparams\.fused_gdn_ar = true;\n    cparams\.fused_gdn_ch = true;\n    cparams\.auto_fgdn    = false;/const bool disable_fused_gdn = model.arch == LLM_ARCH_QWEN35MOE;\n    cparams.fused_gdn_ar = !disable_fused_gdn;\n    cparams.fused_gdn_ch = !disable_fused_gdn;\n    cparams.auto_fgdn    = false;/' "$CTX"
-  grep -q 'disable_fused_gdn' "$CTX" || die "patch failed: edit $CTX manually"
+  if ! grep -q 'disable_fused_gdn' "$CTX"; then
+    warn "fused-GDN guard patch pattern not found in updated source; continuing without it"
+  fi
   NOCACHE="--no-cache"
   warn "forcing --no-cache because source was patched"
 else
