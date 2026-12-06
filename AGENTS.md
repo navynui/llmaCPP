@@ -138,19 +138,23 @@ port `8090`). `llm-mobile` reaches it over the published port and steers the con
 
 | Item | Value |
 |---|---|
-| Container | **`strata-qwen4`** (was `strata`) |
-| Image | `strata:0.2.28-qwen4-pascal` (was `ghcr.io/niko1221/strata:0.2.21-cuda12`) |
+| Container | **`strata`** (same name it always had) |
+| Image | `strata:0.2.28-qwen4-pascal` (was `ghcr.io/niko1221/strata:0.2.21-cuda12`, Inkling) |
 | Model | Qwen4-35B-A3B Compact, 128K context, thinking on |
-| Engine | `strata-q4-lite` 0.1.74, CUDA 12, sm_60 — all 10,240 experts resident in 8 GiB of the P100 |
-| `llm-mobile` image | `llmacpp-llm-mobile:qwen4` (build with the new `docker_svc.py`) |
+| Engine | `strata-q4-lite` 0.1.75.1, CUDA 12, sm_60 — all 10,240 experts resident in 8 GiB of the P100 |
+| `llm-mobile` image | `llmacpp-llm-mobile:latest` — one image, one tag, the default compose build tag |
 | Strata state volume | `/home/nui/dev/strata/Strata-data/state` → `/run/strata-state` (unchanged, key still shared) |
 
-The old `strata` container (Inkling-2-Mini SQ-10) still exists but is stopped. The panel's Strata
-row, its Chat/Benchmark tabs and its idle watchdog all key off the server name `"strata"` and
-port `8090`, so swapping the container only meant updating the registry entry and the log lookups.
+The panel's Strata row, its Chat/Benchmark tabs and its idle watchdog identify the Strata server by
+**port 8090**, not the container name, so moving from Inkling to Qwen4 under the same name `strata`
+needed no registry change at all. The only code change was raising `STRATA_STOP_TIMEOUT` to 120 s,
+because a 34 GB model does not unload in 10 s and the SDK's timeout overrides the container's
+`stop_grace_period`.
 
-**VRAM:** Strata is served by the same Tesla P100 (GPU 0) as the primary llama-server. Only one of
-them should hold a model at a time — start Strata and the primary's claim goes over 16 GiB.
+**VRAM: 14.1 of 16 GiB** on the P100 — Strata and the primary llama-server cannot both hold a model.
+**RAM: ~27 of 31 GiB** — the newer engine locks the 20.3 GiB PLE table in RAM (see
+`~/dev/strata/build-revision.md`), so while Strata is up there is no headroom for the primary to
+load a big model either.
 
 ### 8. `compose-backup/` is read-only reference
 - Do **not** delete or overwrite files in `compose-backup/`.
