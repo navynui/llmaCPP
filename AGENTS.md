@@ -156,6 +156,49 @@ because a 34 GB model does not unload in 10 s and the SDK's timeout overrides th
 `~/dev/strata/build-revision.md`), so while Strata is up there is no headroom for the primary to
 load a big model either.
 
+### 7c. `script/update-models.sh` — the agent configs, not the servers
+
+`./script/update-models.sh` syncs the **model lists of the running servers** into the local agent
+configs. It does not touch `models.ini` / `modelg.ini`, compose, or any server: a new model shows
+up in the agents because it is served, not because the file says so.
+
+| Endpoint | Default | Auth | Provider key written |
+| --- | --- | --- | --- |
+| Primary (llama-server) | 127.0.0.1:8080 | none | `llama-cpp1` / hermes `LocalA` |
+| Secondary (llama-server-mini) | 127.0.0.1:8081 | none | `llama-cpp2` / hermes `LocalB` |
+| Strata | 127.0.0.1:8090 | **API key** | `strata` / hermes `Strata` |
+
+Files it rewrites (each copied to `<file>.bak` first):
+
+| File | What changes |
+| --- | --- |
+| `~/.config/opencode/opencode.jsonc` | `provider.<key>.options` (baseURL, apiKey, timeout) and the whole `models` object for the three providers |
+| `~/.pi/agent/models.json` | `providers.<key>` (baseUrl, apiKey, `compat`, and the whole `models` array) |
+| `~/.hermes/config.yaml` | the `providers:` block only — `LocalA`, `LocalB`, `Strata` |
+
+Notes that matter when running it:
+
+- **The Hermes file is edited as text, not through a YAML dump.** A round-trip would destroy the
+  hundreds of comments and hand-tuning in that 700-line file, so only the `providers:` block is
+  rebuilt, and inside it only those three provider entries; every other byte is left alone.
+  Verified: after a run, everything before `providers:` and the 170 lines after it are identical,
+  and `providers` is the only one of the 73 top-level keys that changed.
+- **Strata needs the key**: `STRATA_API_KEY`, `--strata-key`, or `--strata-key-file <path>` (the
+  default path is `~/dev/strata/Strata-data/state/api-key`, which is root-owned — point at a
+  readable copy). Without one, Strata's provider keeps whatever it had.
+- `--dry-run` prints the resulting `strata` provider for each file and the Hermes block, and
+  touches nothing.
+- Context sizes come from each server's own `/v1/models`: `status.args`/`preset` for
+  llama-server, and `limit.context` → `max_context_length` → `context_length` for Strata, whose
+  `context_length` is the *loaded* context rather than the ceiling. Output limits default to 8192
+  (Strata's advertised `limit.output` when it has one, clamped to the context).
+- Strata's providers also carry the reasoning levels (`off`/`low`/`high`/`xhigh` for OpenCode
+  variants, `supportsReasoningEffort` and `reasoning` for Pi, `reasoning_effort: low` for
+  Hermes), matching what llmMobile sends by default. A model the user picked as
+  `default_model` keeps that spot as long as it is still served.
+- Model *names* come from a `KNOWN_NAMES` map plus regexes; new families get the generic
+  treatment, so add an entry when a common model reads badly.
+
 ### 8. `compose-backup/` is read-only reference
 - Do **not** delete or overwrite files in `compose-backup/`.
 - When experimenting with a new configuration, copy the active `docker-compose.yml` to `compose-backup/` with a descriptive name **before** modifying it.

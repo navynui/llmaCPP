@@ -1,33 +1,53 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# update-models.sh — Sync OpenCode and Pi agent configs with running llama-server endpoints
-# Endpoints:
-#   llama-cpp1: http://localhost:8080/v1/models (Primary / P100)
-#   llama-cpp2: http://localhost:8081/v1/models (Secondary / 1060)
+# update-models.sh — Sync the local agent configs with the running model servers
+#
+# Endpoints (OpenAI-compatible /v1/models):
+#   llama-cpp1: http://localhost:8080   Primary / Tesla P100      (no auth)
+#   llama-cpp2: http://localhost:8081   Secondary / GTX 1060      (no auth)
+#   strata:     http://localhost:8090   Strata / P100             (API key required)
+#
+# Writes (each backed up to <file>.bak first):
+#   ~/.config/opencode/opencode.jsonc   provider."llama-cpp1" / "llama-cpp2" / "strata"
+#   ~/.pi/agent/models.json             providers."llama-cpp1" / "llama-cpp2" / "strata"
+#   ~/.hermes/config.yaml               providers."LocalA" / "LocalB" / "Strata"
+#
+# The Hermes file is edited surgically: only the `providers:` block is rewritten, so every other
+# setting, comment and the formatting in that 700-line file survive (a YAML round-trip would not
+# keep its comments). Everything else in it is left byte-for-byte alone.
 
 OPENCODE_CONFIG="${HOME}/.config/opencode/opencode.jsonc"
 PI_CONFIG="${HOME}/.pi/agent/models.json"
+HERMES_CONFIG="${HERMES_CONFIG:-${HOME}/.hermes/config.yaml}"
+STRATA_KEY_FILE="${STRATA_KEY_FILE:-${HOME}/dev/strata/Strata-data/state/api-key}"
 
 HOST="127.0.0.1"
 PORT1="8080"
 PORT2="8081"
+PORT3="8090"
+STRATA_KEY="${STRATA_API_KEY:-}"          # empty: read from STRATA_KEY_FILE at run time
 DRY_RUN=0
 
 usage() {
     cat <<EOF
 Usage: $(basename "$0") [OPTIONS]
 
-Sync available models from llama-server endpoints to:
+Sync available models from the model servers to:
   - ${OPENCODE_CONFIG}
   - ${PI_CONFIG}
+  - ${HERMES_CONFIG}
 
 Options:
-  --dry-run       Show discovered models and planned updates without modifying files
-  --host <ip>     Server host (default: 127.0.0.1)
-  --port1 <port>  Primary server port (default: 8080)
-  --port2 <port>  Secondary server port (default: 8081)
-  -h, --help      Show this help message
+  --dry-run              Show discovered models and planned updates without modifying files
+  --host <ip>            Server host (default: 127.0.0.1)
+  --port1 <port>         Primary (llama-server) port (default: 8080)
+  --port2 <port>         Secondary (llama-server) port (default: 8081)
+  --port3 <port>         Strata port (default: 8090)
+  --strata-key <key>     Strata API key (default: the env var, else the key file below)
+  --strata-key-file <p>  Key file (default: ${HOME}/dev/strata/Strata-data/state/api-key)
+  --hermes-config <p>    Hermes config path (default: ${HOME}/.hermes/config.yaml)
+  -h, --help             Show this help message
 EOF
     exit 0
 }
@@ -50,6 +70,22 @@ while [[ $# -gt 0 ]]; do
             PORT2="$2"
             shift 2
             ;;
+        --port3)
+            PORT3="$2"
+            shift 2
+            ;;
+        --strata-key)
+            STRATA_KEY="$2"
+            shift 2
+            ;;
+        --strata-key-file)
+            STRATA_KEY_FILE="$2"
+            shift 2
+            ;;
+        --hermes-config)
+            HERMES_CONFIG="$2"
+            shift 2
+            ;;
         -h|--help)
             usage
             ;;
@@ -60,18 +96,39 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-python3 - "$HOST" "$PORT1" "$PORT2" "$DRY_RUN" "$OPENCODE_CONFIG" "$PI_CONFIG" << 'EOF'
+python3 - "$HOST" "$PORT1" "$PORT2" "$PORT3" "$DRY_RUN" \
+        "$OPENCODE_CONFIG" "$PI_CONFIG" "$HERMES_CONFIG" \
+        "$STRATA_KEY" "$STRATA_KEY_FILE" << 'EOF'
 import sys, os, urllib.request, json, re, copy, shutil
 
 host = sys.argv[1]
 port1 = sys.argv[2]
 port2 = sys.argv[3]
-dry_run = sys.argv[4] == "1"
-opencode_path = os.path.expanduser(sys.argv[5])
-pi_path = os.path.expanduser(sys.argv[6])
+port3 = sys.argv[4]
+dry_run = sys.argv[5] == "1"
+opencode_path = os.path.expanduser(sys.argv[6])
+pi_path = os.path.expanduser(sys.argv[7])
+hermes_path = os.path.expanduser(sys.argv[8])
+strata_key = sys.argv[9] or ""
+strata_key_file = sys.argv[10]
 
 url1 = f"http://{host}:{port1}/v1/models"
 url2 = f"http://{host}:{port2}/v1/models"
+url3 = f"http://{host}:{port3}/v1/models"
+
+def load_strata_key():
+    """The Strata key: --strata-key / $STRATA_API_KEY, else the key file (same one llmMobile reads)."""
+    if strata_key:
+        return strata_key
+    for p in (strata_key_file, os.path.expanduser(strata_key_file)):
+        try:
+            with open(p, encoding="utf-8") as f:
+                k = f.read().strip()
+                if k:
+                    return k
+        except OSError:
+            continue
+    return ""
 
 def strip_jsonc_comments(text):
     def replacer(match):
@@ -87,13 +144,20 @@ def strip_jsonc_comments(text):
     stripped = re.sub(r',\s*([\]}])', r'\1', stripped)
     return stripped
 
-def fetch_endpoint(url):
+def fetch_endpoint(url, api_key=""):
+    headers = {'User-Agent': 'update-models/1.0'}
+    if api_key:
+        headers['Authorization'] = f"Bearer {api_key}"
     try:
-        req = urllib.request.Request(url, headers={'User-Agent': 'update-models/1.0'})
+        req = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(req, timeout=5) as resp:
             data = json.load(resp)
             return data.get("data", [])
-    except Exception as e:
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            print(f"[!] {url}: rejected ({e.code}) - check the API key", file=sys.stderr)
+        return None
+    except Exception:
         return None
 
 def extract_ctx_size(m):
@@ -120,7 +184,25 @@ def extract_ctx_size(m):
                 return int(line.split("=")[1].strip())
             except ValueError:
                 pass
-    return m.get("context_length", 65536)
+    # Strata (and any OpenAI-shaped server) has no args/preset: prefer the advertised limit,
+    # then the widest context it will accept, then the plain field. `context_length` alone is the
+    # context the model happens to be loaded with, which is not the ceiling the agents need.
+    limit = m.get("limit", {}) or {}
+    for key in ("context",):
+        if isinstance(limit.get(key), (int, float)) and limit[key] > 0:
+            return int(limit[key])
+    for key in ("max_context_length", "max_model_len", "context_length"):
+        if isinstance(m.get(key), (int, float)) and m[key] > 0:
+            return int(m[key])
+    return 65536
+
+
+def extract_output_limit(m, ctx=None):
+    limit = m.get("limit", {}) or {}
+    out = limit.get("output")
+    if isinstance(out, (int, float)) and out > 0:
+        return min(int(out), int(ctx) if ctx else int(out))
+    return 8192
 
 def is_vision_model(m):
     args = m.get("status", {}).get("args", [])
@@ -219,11 +301,16 @@ def generate_friendly_name(filename):
     return base
 
 print(f"Connecting to endpoints...")
+key3 = load_strata_key()
 m1 = fetch_endpoint(url1)
 m2 = fetch_endpoint(url2)
+m3 = fetch_endpoint(url3, key3) if key3 else None
+if not key3:
+    print(f"[!] No Strata key: set STRATA_API_KEY, pass --strata-key, or point --strata-key-file at a"
+          f" readable copy ({strata_key_file} exists but is root-owned).", file=sys.stderr)
 
-if m1 is None and m2 is None:
-    print(f"[ERROR] Both endpoints ({url1} and {url2}) are unreachable! Aborting.", file=sys.stderr)
+if m1 is None and m2 is None and m3 is None:
+    print(f"[ERROR] No endpoint answered ({url1}, {url2}, {url3})! Aborting.", file=sys.stderr)
     sys.exit(1)
 
 if m1 is not None:
@@ -239,6 +326,13 @@ if m2 is not None:
         print(f"    - {m['id']} (ctx: {extract_ctx_size(m)}, tags: {m.get('tags', [])})")
 else:
     print(f"[!] Secondary ({url2}) unreachable, keeping existing config.")
+
+if m3 is not None:
+    print(f"[✓] Strata ({url3}): {len(m3)} models found")
+    for m in m3:
+        print(f"    - {m['id']} (ctx: {extract_ctx_size(m)}, tags: {m.get('tags', [])})")
+else:
+    print(f"[!] Strata ({url3}) unreachable or key rejected, keeping existing config.")
 
 # Load OpenCode config
 opencode_cfg = {}
@@ -256,6 +350,22 @@ else:
         "provider": {}
     }
 
+# Load Hermes config (read as YAML to keep the old provider settings; written back as text)
+hermes_text = ""
+hermes_old = {}
+if os.path.exists(hermes_path):
+    with open(hermes_path, "r", encoding="utf-8") as f:
+        hermes_text = f.read()
+    try:
+        import yaml
+        doc = yaml.safe_load(hermes_text) or {}
+        hers = doc.get("providers") or {}
+        hermes_old = {k: (v if isinstance(v, dict) else {}) for k, v in hers.items()}
+    except Exception as e:
+        print(f"[WARN] Hermes config is not valid YAML ({e}); its provider blocks are rebuilt anyway.", file=sys.stderr)
+else:
+    print(f"[WARN] Hermes config not found at {hermes_path}, will create new.", file=sys.stderr)
+
 # Load Pi config
 pi_cfg = {}
 if os.path.exists(pi_path):
@@ -270,25 +380,36 @@ else:
     pi_cfg = {"providers": {}}
 
 # Update OpenCode
-def update_opencode_provider(prov_key, models_list, default_port):
+def update_opencode_provider(prov_key, models_list, default_port, strata=False):
     if "provider" not in opencode_cfg:
         opencode_cfg["provider"] = {}
     if prov_key not in opencode_cfg["provider"]:
+        opts = {
+            "baseURL": f"http://localhost:{default_port}/v1",
+            "timeout": 600000,
+        }
+        # Strata gates /v1 behind a key; the llama-server endpoints do not.
+        opts["apiKey"] = strata_key if strata else "not-needed"
+        name = "Strata (:8090)" if strata else f"{prov_key} (:{default_port})"
         opencode_cfg["provider"][prov_key] = {
             "npm": "@ai-sdk/openai-compatible",
-            "name": f"{prov_key} (:{default_port})",
-            "options": {
-                "baseURL": f"http://localhost:{default_port}/v1",
-                "apiKey": "not-needed",
-                "timeout": 600000
-            },
+            "name": name,
+            "options": opts,
             "models": {}
         }
+    # A stale entry can carry anything (the hand-made Strata block had a dummy key and no
+    # baseURL for this port), so the identity fields are rewritten on every run.
+    prov = opencode_cfg["provider"][prov_key]
+    prov.setdefault("options", {})
+    prov["options"]["baseURL"] = f"http://localhost:{default_port}/v1"
+    prov["options"]["apiKey"] = strata_key if strata else "not-needed"
+    prov["options"].setdefault("timeout", 600000)
     old_models = opencode_cfg["provider"][prov_key].get("models", {})
     new_models = {}
     for m in models_list:
         mid = m["id"]
         ctx = extract_ctx_size(m)
+        output_limit = extract_output_limit(m, ctx)
         is_vis = is_vision_model(m)
         reasoning = has_reasoning(m)
         
@@ -296,17 +417,22 @@ def update_opencode_provider(prov_key, models_list, default_port):
         if mid in old_models:
             entry = copy.deepcopy(old_models[mid])
             entry.setdefault("limit", {})["context"] = ctx
-            entry["limit"].setdefault("output", 8192)
+            entry["limit"].setdefault("output", output_limit)
         else:
             entry["name"] = generate_friendly_name(mid)
-            entry["limit"] = {"context": ctx, "output": 8192}
+            entry["limit"] = {"context": ctx, "output": output_limit}
         
         if is_vis:
             entry["modalities"] = {"input": ["text", "image"], "output": ["text"]}
         elif "modalities" in entry:
             del entry["modalities"]
             
-        if reasoning and "variants" not in entry:
+        # Strata's models are the reasoning kind (Qwen4 / Inkling) and its /models carries no
+        # args to sniff, so the effort levels are published for them; a client can then ask for
+        # off | low | high | xhigh, which the Qwen4 dialect accepts.
+        if strata:
+            entry["variants"] = {k: {"reasoningEffort": k} for k in ("off", "low", "high", "xhigh")}
+        elif reasoning and "variants" not in entry:
             entry["variants"] = {"xhigh": {"reasoningEffort": "xhigh"}}
             
         new_models[mid] = entry
@@ -316,11 +442,13 @@ if m1 is not None:
     update_opencode_provider("llama-cpp1", m1, port1)
 if m2 is not None:
     update_opencode_provider("llama-cpp2", m2, port2)
+if m3 is not None:
+    update_opencode_provider("strata", m3, port3, strata=True)
 
 # Verify default model in OpenCode
 curr_model = opencode_cfg.get("model", "")
 valid_models = []
-for pkey in ["llama-cpp1", "llama-cpp2"]:
+for pkey in ["llama-cpp1", "llama-cpp2", "strata"]:
     if pkey in opencode_cfg.get("provider", {}):
         for mid in opencode_cfg["provider"][pkey].get("models", {}):
             valid_models.append(f"{pkey}/{mid}")
@@ -329,14 +457,14 @@ if curr_model not in valid_models and valid_models:
     print(f"[!] Default OpenCode model reset to: {opencode_cfg['model']}")
 
 # Update Pi agent
-def update_pi_provider(prov_key, models_list, default_port):
+def update_pi_provider(prov_key, models_list, default_port, strata=False):
     if "providers" not in pi_cfg:
         pi_cfg["providers"] = {}
     if prov_key not in pi_cfg["providers"]:
         pi_cfg["providers"][prov_key] = {
             "baseUrl": f"http://localhost:{default_port}/v1",
             "api": "openai-completions",
-            "apiKey": "not-needed",
+            "apiKey": strata_key if strata else "not-needed",
             "models": []
         }
     old_models = {m["id"]: m for m in pi_cfg["providers"][prov_key].get("models", []) if "id" in m}
@@ -344,12 +472,14 @@ def update_pi_provider(prov_key, models_list, default_port):
     for m in models_list:
         mid = m["id"]
         ctx = extract_ctx_size(m)
+        output_limit = extract_output_limit(m, ctx)
         is_vis = is_vision_model(m)
         tags = m.get("tags", [])
         
         if mid in old_models:
             entry = copy.deepcopy(old_models[mid])
             entry["contextWindow"] = ctx
+            entry["maxTokens"] = output_limit
             entry["tags"] = tags
             entry["input"] = ["text", "image"] if is_vis else ["text"]
         else:
@@ -358,21 +488,213 @@ def update_pi_provider(prov_key, models_list, default_port):
                 "contextWindow": ctx,
                 "input": ["text", "image"] if is_vis else ["text"],
                 "tags": tags,
-                "maxTokens": 8192
+                "maxTokens": output_limit
             }
+        # Strata is the reasoning kind: let Pi know so it shows the effort choice.
+        if strata:
+            entry["reasoning"] = True
+        else:
+            entry.pop("reasoning", None)
         new_list.append(entry)
+
+    if strata:
+        prov = pi_cfg["providers"][prov_key]
+        prov["compat"] = {"supportsDeveloperRole": False, "supportsReasoningEffort": True}
     pi_cfg["providers"][prov_key]["models"] = new_list
 
 if m1 is not None:
     update_pi_provider("llama-cpp1", m1, port1)
 if m2 is not None:
     update_pi_provider("llama-cpp2", m2, port2)
+if m3 is not None:
+    update_pi_provider("strata", m3, port3, strata=True)
+
+# ── Hermes ───────────────────────────────────────────────────────────────────────────
+# Hermes' config is ~700 lines of unrelated settings, comments and hand-tuning, and Hermes
+# rewrites this file itself, so it is edited as text rather than through a YAML dump: only the
+# `providers:` block is rebuilt, and inside it only the three providers this script owns
+# (LocalA, LocalB, Strata). A provider block that exists is replaced in place; one that does
+# not is appended inside the section. Every other byte of the file is left untouched.
+
+HERMES_PROVIDERS = (("LocalA", port1, "llama-cpp1", False),
+                    ("LocalB", port2, "llama-cpp2", False),
+                    ("Strata", port3, "strata", True))
+
+
+_PLAIN_WORDS = {"true", "false", "null", "yes", "no", "on", "off", "~", ""}
+
+
+def _y_scalar(v):
+    """A YAML scalar in hermes' own style: bare when that is unambiguous, quoted otherwise."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return str(v)
+    t = str(v)
+    if t.lower() in _PLAIN_WORDS or re.match(r"^[-+]?[0-9]", t):
+        return json.dumps(t, ensure_ascii=False)
+    # `:` is allowed inside a plain scalar; `: ` (a mapping) and ` #` (a comment) are not.
+    if (re.match(r"^[A-Za-z0-9_./:@+][A-Za-z0-9_./:@+ -]*$", t)
+            and ": " not in t and " #" not in t and not t.endswith(":")):
+        return t
+    return json.dumps(t, ensure_ascii=False)
+
+
+def _hermes_provider_yaml(prov_key, cfg, indent="  "):
+    """One provider entry as YAML text (two-space indent, as hermes writes it)."""
+    lines = [f"{indent}{prov_key}:"]
+    pad = indent + "  "
+    for k, v in cfg.items():
+        if k == "models":
+            lines.append(f"{pad}models:")
+            for mid, extra in v.items():
+                lines.append(f"{pad}  {_y_scalar(mid)}:")
+                for ek, ev in extra.items():
+                    lines.append(f"{pad}    {ek}: {_y_scalar(ev)}")
+        else:
+            lines.append(f"{pad}{k}: {_y_scalar(v)}")
+    return lines
+
+
+def _top_level_starts(text):
+    return [(m.group(1), m.start()) for m in re.finditer(r"^([A-Za-z_][A-Za-z0-9_]*):", text, re.MULTILINE)]
+
+
+def _block_span(lines, key, indent):
+    """First/last line index of `key:` sitting at `indent` (its body is deeper-indented)."""
+    prefix = " " * indent + key + ":"
+    first = None
+    for i, l in enumerate(lines):
+        if l.startswith(prefix) and (len(l) == len(prefix) or l[len(prefix)] == " "):
+            first = i
+            break
+    if first is None:
+        return None
+    last = first
+    for j in range(first + 1, len(lines)):
+        l = lines[j]
+        if not l.strip():
+            last = j
+            continue
+        if (len(l) - len(l.lstrip(" "))) <= indent:
+            break
+        last = j
+    return first, last
+
+
+def update_hermes(text, models_by_port):
+    """Rebuild the LocalA / LocalB / Strata entries of `providers:`; return the new text."""
+    span = None
+    for key, st in _top_level_starts(text):
+        if key == "providers":
+            end = len(text)
+            for _, st2 in _top_level_starts(text):
+                if st2 > st:
+                    end = st2
+                    break
+            span = (st, end)
+            break
+    def _entry_for(prov_key):
+        _port = {k: p for k, p, _, _ in HERMES_PROVIDERS}[prov_key]
+        _strata = {k: s_ for k, _, _, s_ in HERMES_PROVIDERS}[prov_key]
+        return _hermes_entry(prov_key, models_by_port[_port], _strata, hermes_old.get(prov_key, {}))
+
+    building = [l for k, _p, _kt, _s in HERMES_PROVIDERS for l in _hermes_provider_yaml(k, _entry_for(k))]
+
+    if span is None:
+        anchor = min((st for k, st in _top_level_starts(text)
+                      if k in ("image_gen", "known_plugin_toolsets")), default=None)
+        body = "providers:\n" + "\n".join(building) + "\n"
+        if anchor is None:
+            return text.rstrip("\n") + "\n\n" + body
+        return text[:anchor] + body + "\n" + text[anchor:]
+
+    start, end = span
+    lines = text[start:end].split("\n")
+    header, body_lines = lines[0], lines[1:]
+    for prov_key, _port, _key_text, _strata in HERMES_PROVIDERS:
+        sp = _block_span(body_lines, prov_key, 2)
+        replacement = _hermes_provider_yaml(prov_key, _entry_for(prov_key))
+        if sp is None:
+            while body_lines and not body_lines[-1].strip():
+                body_lines.pop()
+            body_lines += [""] + replacement
+        else:
+            first, last = sp
+            body_lines = body_lines[:first] + replacement + body_lines[last + 1:]
+    trailing = "\n" if text[end - 1] == "\n" else ""
+    return text[:start] + "\n".join([header, *body_lines]).rstrip("\n") + "\n" + trailing + text[end:]
+
+
+def _hermes_entry(prov_key, models_list, strata=False, existing=None):
+    """The provider entry hermes wants: api, key, the model ids, their context lengths."""
+    ids = [m["id"] for m in models_list]
+    models = {mid: {"context_length": extract_ctx_size(m)} for mid, m in zip(ids, models_list)}
+    port = {k: p for k, p, _, _ in HERMES_PROVIDERS}[prov_key]
+    entry = {
+        "api": f"http://localhost:{port}/v1",
+        "api_key": strata_key if strata else "not-needed",
+        "model": ids[0] if ids else "",
+        "models": models,
+        "models_discovered": True,
+    }
+    old = existing or {}
+    # Keep each entry's shape: a key hermes did not have is not introduced - except the ones the
+    # Strata entry already used, which are kept for it.
+    if strata or "default_model" in old:
+        # keep a default the user picked themselves, as long as that model is still served
+        kept = old.get("default_model")
+        entry["default_model"] = kept if kept in ids else (ids[0] if ids else "")
+    if strata:
+        # Qwen4's thinking level: the same `low` llmMobile and the compose default use.
+        entry["reasoning_effort"] = "low"
+    elif "reasoning_effort" in old:
+        entry["reasoning_effort"] = old["reasoning_effort"]
+    return entry
+
+
+# ── Hermes ───────────────────────────────────────────────────────────────────────────
+# The file is edited as text, not through a YAML dump: it is ~700 lines of unrelated settings
+# and comments that a round-trip would destroy. Only the `providers:` block is touched, and
+# inside it only the provider blocks this script owns (LocalA / LocalB / Strata): a block that
+# is there is replaced in place, one that is not is appended at the end of the section.
+
+# Build the new Hermes text (once the two llama-server lists and Strata's are known).
+models_by_port = {port1: m1 or [], port2: m2 or [], port3: m3 or []}
+
+
+def _hermes_models_as_list(old_models):
+    """Hermes keeps models as {id: {context_length: n}}; turn it back into /v1/models shape."""
+    if isinstance(old_models, dict):
+        return [{"id": mid, "limit": {"context": int((v or {}).get("context_length") or 65536)}}
+                for mid, v in old_models.items() if isinstance(mid, str)]
+    if isinstance(old_models, list):
+        return old_models
+    return []
+
+
+for prov_key, port in (("LocalA", port1), ("LocalB", port2), ("Strata", port3)):
+    if models_by_port[port] == [] and hermes_old.get(prov_key, {}).get("models"):
+        models_by_port[port] = _hermes_models_as_list(hermes_old[prov_key]["models"])
+hermes_new = update_hermes(hermes_text, models_by_port) if hermes_text else update_hermes("", models_by_port)
 
 if dry_run:
-    print("\n--- [DRY RUN] OpenCode config ---")
-    print(json.dumps(opencode_cfg, indent=2))
-    print("\n--- [DRY RUN] Pi Agent config ---")
-    print(json.dumps(pi_cfg, indent=2))
+    print("\n--- [DRY RUN] OpenCode 'strata' provider ---")
+    print(json.dumps(opencode_cfg.get("provider", {}).get("strata", {}), indent=2))
+    print("\n--- [DRY RUN] Pi 'strata' provider ---")
+    print(json.dumps(pi_cfg.get("providers", {}).get("strata", {}), indent=2))
+    print("\n--- [DRY RUN] Hermes providers: block (everything else in the file is untouched) ---")
+    sp = None
+    for key, st in _top_level_starts(hermes_new):
+        if key == "providers":
+            end = len(hermes_new)
+            for _, st2 in _top_level_starts(hermes_new):
+                if st2 > st:
+                    end = st2
+                    break
+            sp = (st, end)
+            break
+    print(hermes_new[sp[0]:sp[1]].rstrip("\n") if sp else "(no providers block)")
     print("\nDry-run complete. No files were modified.")
     sys.exit(0)
 
@@ -399,6 +721,19 @@ with open(pi_path, "w", encoding="utf-8") as f:
     json.dump(pi_cfg, f, indent=2)
     f.write("\n")
 print(f"[✓] Updated {pi_path}")
+
+# Write Hermes config (text surgery: only the providers block changed)
+if hermes_new != hermes_text:
+    os.makedirs(os.path.dirname(hermes_path), exist_ok=True)
+    if os.path.exists(hermes_path):
+        bak_path = hermes_path + ".bak"
+        shutil.copy2(hermes_path, bak_path)
+        print(f"[✓] Backup created: {bak_path}")
+    with open(hermes_path, "w", encoding="utf-8") as f:
+        f.write(hermes_new)
+    print(f"[✓] Updated {hermes_path} (providers block only)")
+else:
+    print(f"[=] {hermes_path} already up to date")
 
 print("Update completed successfully.")
 EOF

@@ -46,7 +46,7 @@ The primary runs the **Kmic-68 P100 fork** (`llama-server:kmic-nov9`, source in 
 - `source-kmic-68/`: Kmic-68 P100 fork build source (git-ignored) — primary image.
 - `source-ggml/`: Upstream ggml-org llama.cpp build source (git-ignored) — mini image.
 - `source-thetom/`: TheTom fork build source (git-ignored) — rollback image.
-- `script/`: Build scripts (`build-kmic.sh`, `build-ggml.sh`, `build-thetom.sh`) and `bench-image-ab.sh`.
+- `script/`: Build scripts (`build-kmic.sh`, `build-ggml.sh`, `build-thetom.sh`), `bench-image-ab.sh`, and `update-models.sh` — syncs the served model lists into the OpenCode / Pi / Hermes agent configs (Strata included; see `AGENTS.md` §7c).
 - `compose-backup/`: Archived and experimental configurations.
 
 ## Quick Start
