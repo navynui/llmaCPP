@@ -10,16 +10,24 @@ The system consists of four main components:
 |---|---|---|
 | **`llama-server`** (Primary) | Core LLM Server | llama.cpp inference backend on GPU 0 (Tesla P100), Port `8080`. Configured via `models.ini`. Can split large models across both GPUs (see below). |
 | **`llama-server-mini`** (Secondary) | Secondary LLM Server | llama.cpp inference backend on GPU 1 (GTX 1060), Port `8081`. Configured via `modelg.ini`. |
-| **`llm-mobile`** | Web Control Panel | UI for server control, chat, benchmarking, model management, and ComfyUI gateway (Port `8000`). |
+| **`llm-mobile`** | Web Control Panel | UI for server control, chat, benchmarking, model management, and ComfyUI gateway (Port `8000`). Also drives the **Strata** server (Port `8090`). |
 | **`comfyUI`** | Image Generation | Third-party container for single/batch image generation (Port `8188`). |
+| **Strata** (`strata-qwen4`) | Third inference endpoint | Qwen4-35B-A3B Compact on the P100, Port `8090`. Deployed from `~/dev/strata`, not part of this stack — `llm-mobile` only reaches it over the published port. |
 
 Both `llama-server` instances share the same `/models` volume but maintain separate model preset configurations and can run different models simultaneously on separate GPUs.
+
+The Strata row in the UI (Port `8090`) is container **`strata-qwen4`**, image
+`strata:0.2.28-qwen4-pascal`, running **Qwen4-35B-A3B Compact** (128K context) on the P100's
+`strata-q4-lite` CUDA-12 engine. It replaced the v0.2.21 Inkling-2-Mini container, which is still
+present as `strata` but stopped; `llm-mobile` needs the image
+`llmacpp-llm-mobile:qwen4` to steer the new container. See `AGENTS.md` §7b.
 
 The primary runs the **Kmic-68 P100 fork** (`llama-server:kmic-nov9`, source in `source-kmic-68/`), which is tuned for sm_60 and supports MTP, router mode, and per-model GPU splitting. The mini runs **upstream ggml-org/llama.cpp** (`llama-server:ggml-nov16`, source in `source-ggml/`), built for sm_60 + sm_61 with MTP and router mode. The **TheTom fork** (`source-thetom/`, TurboQuant KV `turbo4/3/2`) is kept as the rollback image.
 
 ## Key Features
 
 - **Dual LLM Inference**: Run two independent `llama-server` instances on separate GPUs (Tesla P100 + GTX 1060), each with its own model preset config.
+- **Third Endpoint — Strata**: The panel also starts/stops/restarts and chats with the Strata server on port 8090 (strata-qwen4).
 - **Multi-GPU Split (per-preset)**: Large models (e.g. the 27B trio) can be split across the P100 + 1060 via `device`/`split-mode layer`/`tensor-split` in `models.ini`; small models run unsplit on the P100 with no PCIe overhead. Defaults live in the `[*]` INI section.
 - **Per-Server Control**: Independently start, stop, and restart each server from the web UI.
 - **Per-Server Model Management**: Each server has its own INI file (`models.ini` for primary, `modelg.ini` for secondary) with load/unload/scan/delete via the web UI.

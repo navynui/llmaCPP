@@ -76,7 +76,12 @@ services:
         --allow-unauthenticated-tools
 
   llm-mobile:
+    # Rebuilt 2026-12-06 for the Qwen4 Strata: services/docker_svc.py now manages the container
+    # `strata-qwen4` (image strata:0.2.28-qwen4-pascal, in ~/dev/strata) instead of the stopped
+    # v0.2.21 Inkling container `strata`. The old build stays on the untagged `llmacpp-llm-mobile`
+    # tag for rollback (`docker compose up -d` after dropping the `image:` line rebuilds from source).
     build: /home/nui/dev/llmMobile
+    image: llmacpp-llm-mobile:qwen4
     container_name: llm-mobile
     restart: unless-stopped
     ports:
@@ -99,6 +104,10 @@ services:
     - LLM_COMPOSE_DIR=/llm-server
     - LLM_PROJECT_NAME=llmacpp
     - COMFYUI_HOST=host.docker.internal:8188
+    # The Strata server the manager steers: still port 8090 (strata-qwen4 publishes it),
+    # now serving Qwen4-35B-A3B Compact instead of Inkling-2-Mini SQ-10. The API key is the
+    # one in the shared state volume, so it survives the switch untouched.
+    - STRATA_URL=http://host.docker.internal:8090
     - STRATA_API_KEY_FILE=/run/strata-state/api-key
     extra_hosts:
     - host.docker.internal:host-gateway

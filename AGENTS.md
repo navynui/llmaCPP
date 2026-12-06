@@ -128,7 +128,29 @@ When editing the `llm-mobile` service:
 | `LLM_COMPOSE_DIR` | Path **inside the container** to the llmaCPP directory (mapped via volume) |
 | `LLM_PROJECT_NAME` | Docker Compose project name used to control containers |
 | `COMFYUI_HOST` | Host:port for the ComfyUI image generation service |
+| `STRATA_URL` | Base URL of the Strata server (`http://host.docker.internal:8090`); port **8090** is what identifies a Strata server to the app, not the hostname |
 | `STRATA_API_KEY_FILE` | Path to Strata's API key (state dir is mounted read-only at `/run/strata-state`; key file is `api-key`) |
+
+### 7b. The Strata server the panel drives
+
+Strata is **not** part of this stack — it is deployed from `~/dev/strata` (its own compose project,
+port `8090`). `llm-mobile` reaches it over the published port and steers the container by name.
+
+| Item | Value |
+|---|---|
+| Container | **`strata-qwen4`** (was `strata`) |
+| Image | `strata:0.2.28-qwen4-pascal` (was `ghcr.io/niko1221/strata:0.2.21-cuda12`) |
+| Model | Qwen4-35B-A3B Compact, 128K context, thinking on |
+| Engine | `strata-q4-lite` 0.1.74, CUDA 12, sm_60 — all 10,240 experts resident in 8 GiB of the P100 |
+| `llm-mobile` image | `llmacpp-llm-mobile:qwen4` (build with the new `docker_svc.py`) |
+| Strata state volume | `/home/nui/dev/strata/Strata-data/state` → `/run/strata-state` (unchanged, key still shared) |
+
+The old `strata` container (Inkling-2-Mini SQ-10) still exists but is stopped. The panel's Strata
+row, its Chat/Benchmark tabs and its idle watchdog all key off the server name `"strata"` and
+port `8090`, so swapping the container only meant updating the registry entry and the log lookups.
+
+**VRAM:** Strata is served by the same Tesla P100 (GPU 0) as the primary llama-server. Only one of
+them should hold a model at a time — start Strata and the primary's claim goes over 16 GiB.
 
 ### 8. `compose-backup/` is read-only reference
 - Do **not** delete or overwrite files in `compose-backup/`.
