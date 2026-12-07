@@ -30,7 +30,6 @@ services:
       -np 1
       --flash-attn on
       --threads 8
-      --load-mode mlock
       --repeat-penalty 1.1
       --models-max 1
       --tools all
@@ -69,7 +68,6 @@ services:
         -np 1
         --flash-attn on
         --threads 4
-        --load-mode mlock
         --repeat-penalty 1.1
         --models-max 1
         --tools all

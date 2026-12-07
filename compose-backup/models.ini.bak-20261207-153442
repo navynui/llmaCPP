@@ -1,0 +1,120 @@
+version = 1
+
+# Kmic-68 P100 fork (p100-optimizations): no TurboQuant. Use q4_0 KV.
+[*]  
+c = 65536  
+fit = 1  
+load-mode = mlock
+ubatch-size = 2048  
+cache-type-k = q4_0  
+cache-type-v = q4_0  
+device = CUDA0  
+split-mode = none  
+main-gpu = 0
+
+# ── Primary server (Tesla P100 16GB) ──────────────────────────────────────
+[NVIDIA-Nemotron-Labs-3-Elastic-12B-A2B.i1-Q5_K_M.gguf]
+model = /models/NVIDIA-Nemotron-Labs-3-Elastic-12B-A2B.i1-Q5_K_M.gguf
+temperature = 0.4
+tags = fast,judge
+
+[gemma-4-12B-it-qat-UD-Q4_K_XL.gguf]
+model = /models/gemma-4-12B-it-qat-UD-Q4_K_XL.gguf
+md = /models/mtp-gemma-4-12B-it.gguf
+c = 131072
+mmproj = /models/mmproj-F16.gguf
+ubatch-size = 4096
+batch-size = 4096
+temp = 1.0
+top-k = 64
+top-p = 0.95
+spec-type = draft-mtp
+spec-draft-n-max = 2
+spec-draft-p-min = 0.8
+spec-draft-n-min = 0
+spec-draft-ngl = 99
+spec-draft-type-k = q4_0
+spec-draft-type-v = q4_0
+jinja = 1
+
+[Nemotron-3.5-Bolt-E4B-DFlash-BF16.gguf]
+model = /models/Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf
+md = /models/Nemotron-3.5-Bolt-E4B-DFlash-BF16.gguf
+jinja = 1
+spec-type = draft-dflash
+spec-draft-n-max = 3
+spec-draft-p-min = 0.2
+spec-draft-ngl = 99
+spec-draft-type-k = q4_0
+spec-draft-type-v = q4_0
+c = 131072
+
+[Qwen4-35B-A3B-IQ3_XS.gguf]
+model = /models/Qwen4-35B-A3B-IQ3_XS.gguf
+ngl = 99
+load-mode = none
+lazy-mode = off
+ot = per_layer_token_embd=CPU
+ncmoe = 22
+moe-cache-mib = 2048
+c = 147456
+ctk = q4_0
+ctv = q4_0
+spec-type = draft-mtp
+spec-draft-n-max = 2
+jinja = true
+temp = 1.0
+top-p = 0.95
+top-k = 20
+min-p = 0.0
+reasoning-preserve = 1
+reasoning = 1
+chat-template-kwargs = {"reasoning_effort": "low"}
+# load-on-startup = true
+
+[Qwen4-35B-A3B-UD-IQ4_XS.gguf]
+model = /models/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+fit = 0
+ngl = 99
+load-mode = none
+lazy-mode = off
+ot = per_layer_token_embd=CPU
+ncmoe = 22
+moe-cache-mib = 2048
+c = 65536
+ctk = q4_0
+ctv = q4_0
+spec-type = draft-mtp
+spec-draft-n-max = 2
+jinja = 1
+temp = 1.0
+top-p = 0.95
+top-k = 20
+min-p = 0.0
+reasoning-preserve = 1
+reasoning = 1
+chat-template-kwargs = {"reasoning_effort": "low"}
+
+[Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS.gguf]
+model = /models/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf
+ngl = 99
+load-mode = none
+lazy-mode = off
+ot = per_layer_token_embd=CPU
+ncmoe = 22
+moe-cache-mib = 2048
+c = 65536
+ctk = q4_0
+ctv = q4_0
+spec-type = draft-mtp
+spec-draft-n-max = 1
+jinja = 1
+temp = 1.0
+top-p = 0.95
+top-k = 20
+min-p = 0.0
+reasoning-preserve = 1
+reasoning = 1
+chat-template-kwargs = {"reasoning_effort": "low"}
+
+
