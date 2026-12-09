@@ -152,7 +152,10 @@ def fetch_endpoint(url, api_key=""):
         req = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(req, timeout=5) as resp:
             data = json.load(resp)
-            return data.get("data", [])
+            models = data.get("data", [])
+            # Strata lists alias ids separately (alias_of the canonical model); they are not
+            # extra models, so drop them to keep one entry per real model.
+            return [m for m in models if not m.get("alias_of")]
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
             print(f"[!] {url}: rejected ({e.code}) - check the API key", file=sys.stderr)
@@ -639,6 +642,10 @@ def _hermes_entry(prov_key, models_list, strata=False, existing=None):
         "models_discovered": True,
     }
     old = existing or {}
+    if strata and not strata_key:
+        # Never blank a key that is already configured when none could be read this run
+        # (e.g. the root-owned key file was unreadable and no env/flag key was given).
+        entry["api_key"] = old.get("api_key") or ""
     # Keep each entry's shape: a key hermes did not have is not introduced - except the ones the
     # Strata entry already used, which are kept for it.
     if strata or "default_model" in old:
