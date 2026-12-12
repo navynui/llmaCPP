@@ -41,6 +41,8 @@ The primary runs the **Kmic-68 P100 fork** (`llama-server:kmic-nov9`, source in 
 
 - `docker-compose.yml`: Primary configuration for all containers (`llama-server`, `llama-server-mini`, `llm-mobile`, `comfyui`).
 - `models/`: GGUF model weights (git-ignored).
+- `docs/mtp-ab-procedure.md`: Reversible MTP weight-swap + A/B benchmark procedure for Qwen4-35B-A3B GSQ-RCO IQ3_XXS (harness at `benchmark_results/mtp-ab/bench_ab.py`).
+- `benchmark_results/mtp-ab/`: A/B benchmark results and harness (git-ignored).
 - `models/models.ini`: Model preset config for primary server (includes per-preset GPU split for 27B family).
 - `models/modelg.ini`: Model preset config for secondary (mini) server.
 - `source-kmic-68/`: Kmic-68 P100 fork build source (git-ignored) — primary image.

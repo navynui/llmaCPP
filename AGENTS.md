@@ -227,6 +227,17 @@ docker compose up -d --force-recreate llama-server-mini # Restart secondary only
 
 ---
 
+## 9. MTP weight swap + A/B benchmark (Qwen4-35B-A3B GSQ-RCO IQ3_XXS)
+
+See [`docs/mtp-ab-procedure.md`](docs/mtp-ab-procedure.md) for the full reversible procedure: swap shard 1 between old and new MTP weights, re-prep Strata's MTP draft pack with `tools/mtp_qwen4_rt.py` (not `mtp_rt.py` — the GSQ shard's `nextn.*` tensors are Q4_K), and run the hotrod-style benchmark harness at `benchmark_results/mtp-ab/bench_ab.py` against both `llama-server` (:8080) and Strata (:8090).
+
+Key rules:
+- Use real `mv` (same filesystem), **no symlinks** — relative symlinks escape the `/models` mount inside containers.
+- Shard 1 (~15.5 GB) carries the MTP drafter head; shard 2 (PLE table) and `gsq-iq3/` symlinks are never touched.
+- Strata and llama-server share the P100 (~15.5 GB VRAM needed) — unload llama-server before loading Strata.
+- Never disable `STRATA_MIN_FREE_RAM_MIB: "18000"`; Strata mlocks ~10.7 GB PLE + ~11 GB expert arena.
+- Old weights and packs are never deleted — rollback is `mv` back.
+
 ## Checklist Before Editing `docker-compose.yml`
 
 - [ ] The target model file exists in `models/`
