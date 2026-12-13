@@ -48,13 +48,18 @@ curl -s -X POST http://127.0.0.1:8080/models/unload \
 
 ## Phase 3 — Weight swap (reversible, ~1 min)
 
-Same filesystem, real `mv`, no symlinks:
+**Status: already completed.** New shard1 (Dec 12, improved MTP drafter) is now the active model in `models/`. Old shard1 (Dec 7) archived to `models/old-mtp-weights/`.
+
+Same filesystem, real `mv`, no symlinks. To perform or reverse the swap:
 
 ```bash
 cd /home/nui/llmaCPP/models
-mkdir -p old_mtp_weights
-mv Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf old_mtp_weights/
-mv update_mtp_weights/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf \
+# Forward: promote new shard1 (already done):
+#   mv old-mtp-weights/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf \
+#       Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf
+# Rollback: restore old shard1:
+mv Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf old-mtp-weights/
+mv old-mtp-weights/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf \
     Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf
 ```
 
@@ -66,7 +71,7 @@ curl -s -X POST http://127.0.0.1:8080/models/unload ...   # if currently loaded
 curl -s -X POST http://127.0.0.1:8080/models/load ...      # watch for NaN / load errors
 ```
 
-Rollback: `mv old_mtp_weights/...` back over the main path, delete the new copy.
+Rollback: `mv old-mtp-weights/...` back over the main path, delete the new copy.
 
 ## Phase 4 — Benchmark, new weights, llama-server
 
@@ -107,7 +112,7 @@ Then `docker compose up -d strata` (lazy start; first request loads ~2–4 min, 
 
 ## Rollback (full)
 
-1. Swap shard 1 back: `mv old_mtp_weights/<file> models/<file>` (old is already at main path if you never swapped forward; if you did, reverse).
+1. Swap shard 1 back: `mv old-mtp-weights/<file> models/<file>` (old is already at main path if you never swapped forward; if you did, reverse).
 2. Swap Strata pack back: `mv mtp-rt mtp-rt-new; mv mtp-rt-old mtp-rt`.
 3. Restart both containers if either is holding the old model in memory: `docker compose restart llama-server strata`.
 4. Nothing is deleted — old file, old pack, and old bench results all remain.

@@ -231,6 +231,8 @@ docker compose up -d --force-recreate llama-server-mini # Restart secondary only
 
 ## 9. MTP weight swap + A/B benchmark (Qwen4-35B-A3B GSQ-RCO IQ3_XXS)
 
+New shard1 (Dec 12, improved MTP drafter) is now the active model in `models/`. Old shard1 (Dec 7) archived to `models/old-mtp-weights/`. `models.ini` Qwen4 preset uses `spec-draft-n-max = 2`.
+
 See [`docs/mtp-ab-procedure.md`](docs/mtp-ab-procedure.md) for the full reversible procedure: swap shard 1 between old and new MTP weights, re-prep Strata's MTP draft pack with `tools/mtp_qwen4_rt.py` (not `mtp_rt.py` — the GSQ shard's `nextn.*` tensors are Q4_K), and run the hotrod-style benchmark harness at `benchmark_results/mtp-ab/bench_ab.py` against both `llama-server` (:8080) and Strata (:8090).
 
 Key rules:
