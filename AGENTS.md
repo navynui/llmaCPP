@@ -130,6 +130,8 @@ When editing the `llm-mobile` service:
 | `COMFYUI_HOST` | Host:port for the ComfyUI image generation service |
 | `STRATA_URL` | Base URL of the Strata server (`http://host.docker.internal:8090`); port **8090** is what identifies a Strata server to the app, not the hostname |
 | `STRATA_API_KEY_FILE` | Path to Strata's API key (state dir is mounted read-only at `/run/strata-state`; key file is `api-key`) |
+| `LLM_IDLE_UNLOAD_ENABLED` | `"1"`/`"0"` — master switch for the LLM idle-unload watchdog (code default `1`; **not set in compose**). A bench session once disabled it via a `/tmp` compose override, which left the benchmark Judge model resident indefinitely; that override was dropped 2026-12-13. |
+| `LLM_IDLE_UNLOAD_SECONDS` | Idle timeout before the watchdog unloads resident models (code default `600`; not set in compose). Benchmark grading now unloads its Judge explicitly in the llm-mobile runner (`services/judge/judge.py::unload_judge_model`), so the watchdog is the backstop, not the only cleanup path. |
 
 ### 7b. The Strata server the panel drives
 
