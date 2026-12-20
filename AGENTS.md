@@ -129,7 +129,7 @@ When editing the `llm-mobile` service:
 | `LLM_PROJECT_NAME` | Docker Compose project name used to control containers |
 | `COMFYUI_HOST` | Host:port for the ComfyUI image generation service |
 | `STRATA_URL` | Base URL of the Strata server (`http://host.docker.internal:8090`); port **8090** is what identifies a Strata server to the app, not the hostname |
-| `STRATA_API_KEY_FILE` | Path to Strata's API key (state dir is mounted read-only at `/run/strata-state`; key file is `api-key`) |
+| `STRATA_API_KEY_FILE` | Legacy path to Strata's API key (state dir is mounted read-only at `/run/strata-state`; key file is `api-key`). Strata is keyless by default and ignores the header, so this file is optional now |
 | `LLM_IDLE_UNLOAD_ENABLED` | `"1"`/`"0"` — master switch for the LLM idle-unload watchdog (code default `1`; **not set in compose**). A bench session once disabled it via a `/tmp` compose override, which left the benchmark Judge model resident indefinitely; that override was dropped 2026-12-13. |
 | `LLM_IDLE_UNLOAD_SECONDS` | Idle timeout before the watchdog unloads resident models (code default `600`; not set in compose). Benchmark grading now unloads its Judge explicitly in the llm-mobile runner (`services/judge/judge.py::unload_judge_model`), so the watchdog is the backstop, not the only cleanup path. |
 
@@ -168,7 +168,7 @@ up in the agents because it is served, not because the file says so.
 | --- | --- | --- | --- |
 | Primary (llama-server) | 127.0.0.1:8080 | none | `llama-cpp1` / hermes `LocalA` |
 | Secondary (llama-server-mini) | 127.0.0.1:8081 | none | `llama-cpp2` / hermes `LocalB` |
-| Strata | 127.0.0.1:8090 | **API key** | `strata` / hermes `Strata` |
+| Strata | 127.0.0.1:8090 | keyless (optional key) | `strata` / hermes `Strata` |
 
 Files it rewrites (each copied to `<file>.bak` first):
 
@@ -185,9 +185,12 @@ Notes that matter when running it:
   rebuilt, and inside it only those three provider entries; every other byte is left alone.
   Verified: after a run, everything before `providers:` and the 170 lines after it are identical,
   and `providers` is the only one of the 73 top-level keys that changed.
-- **Strata needs the key**: `STRATA_API_KEY`, `--strata-key`, or `--strata-key-file <path>` (the
-  default path is `~/dev/strata/Strata-data/state/api-key`, which is root-owned — point at a
-  readable copy). Without one, Strata's provider keeps whatever it had.
+- **Strata is keyless by default**: the script probes Strata without a key first and writes
+  `apiKey: not-needed` into all three configs when it answers. No key file is required.
+  If Strata is switched back to API-key auth (401/403), the script falls back to `STRATA_API_KEY`,
+  `--strata-key`, or `--strata-key-file <path>` (default:
+  `~/dev/strata/Strata-data/state/api-key`) and writes that key to all three configs instead;
+  if no key can be read, it keeps the existing Strata provider rather than blanking it.
 - `--dry-run` prints the resulting `strata` provider for each file and the Hermes block, and
   touches nothing.
 - Context sizes come from each server's own `/v1/models`: `status.args`/`preset` for

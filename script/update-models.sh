@@ -6,7 +6,7 @@ set -euo pipefail
 # Endpoints (OpenAI-compatible /v1/models):
 #   llama-cpp1: http://localhost:8080   Primary / Tesla P100      (no auth)
 #   llama-cpp2: http://localhost:8081   Secondary / GTX 1060      (no auth)
-#   strata:     http://localhost:8090   Strata / P100             (API key required)
+#   strata:     http://localhost:8090   Strata / P100             (keyless; optional key supported)
 #
 # Writes (each backed up to <file>.bak first):
 #   ~/.config/opencode/opencode.jsonc   provider."llama-cpp1" / "llama-cpp2" / "strata"
@@ -44,8 +44,8 @@ Options:
   --port1 <port>         Primary (llama-server) port (default: 8080)
   --port2 <port>         Secondary (llama-server) port (default: 8081)
   --port3 <port>         Strata port (default: 8090)
-  --strata-key <key>     Strata API key (default: the env var, else the key file below)
-  --strata-key-file <p>  Key file (default: ${HOME}/dev/strata/Strata-data/state/api-key)
+  --strata-key <key>     Optional Strata API key (only sent when the server requires auth)
+  --strata-key-file <p>  Optional key file fallback (default: ${HOME}/dev/strata/Strata-data/state/api-key)
   --hermes-config <p>    Hermes config path (default: ${HOME}/.hermes/config.yaml)
   -h, --help             Show this help message
 EOF
@@ -117,15 +117,19 @@ url2 = f"http://{host}:{port2}/v1/models"
 url3 = f"http://{host}:{port3}/v1/models"
 
 def load_strata_key():
-    """The Strata key: --strata-key / $STRATA_API_KEY, else the key file (same one llmMobile reads)."""
+    """Optional Strata key: --strata-key / $STRATA_API_KEY, else the legacy key file.
+
+    Strata is keyless by default, so this is only used when the server rejects a keyless
+    request with 401/403. "none" (the upstream no-key sentinel) means no key.
+    """
     if strata_key:
-        return strata_key
+        return "" if strata_key.strip().lower() == "none" else strata_key
     for p in (strata_key_file, os.path.expanduser(strata_key_file)):
         try:
             with open(p, encoding="utf-8") as f:
                 k = f.read().strip()
                 if k:
-                    return k
+                    return "" if k.lower() == "none" else k
         except OSError:
             continue
     return ""
@@ -144,7 +148,7 @@ def strip_jsonc_comments(text):
     stripped = re.sub(r',\s*([\]}])', r'\1', stripped)
     return stripped
 
-def fetch_endpoint(url, api_key=""):
+def fetch_endpoint(url, api_key="", quiet=False):
     headers = {'User-Agent': 'update-models/1.0'}
     if api_key:
         headers['Authorization'] = f"Bearer {api_key}"
@@ -157,7 +161,7 @@ def fetch_endpoint(url, api_key=""):
             # extra models, so drop them to keep one entry per real model.
             return [m for m in models if not m.get("alias_of")]
     except urllib.error.HTTPError as e:
-        if e.code in (401, 403):
+        if not quiet and e.code in (401, 403):
             print(f"[!] {url}: rejected ({e.code}) - check the API key", file=sys.stderr)
         return None
     except Exception:
@@ -244,6 +248,8 @@ def generate_friendly_name(filename):
         "Qwen3.8-27B-DFlash2-Q4_K_M.gguf": "Qwen3.8 27B DFlash2 (Q4_K_M)",
         "Qwen3.8-27B-GSQ-RCO-IQ3_XXS-mtp.gguf": "Qwen3.8 27B GSQ-RCO MTP (IQ3_XXS)",
         "Whittle-Next-27B-A3B.Q4_K_S.gguf": "Whittle Next 27B-A3B (Q4_K_S)",
+        "swift-qwen4-35b-a3b-gsq-rco-iq3_xxs": "Swift Qwen4 35B-A3B GSQ-RCO (IQ3_XXS)",
+        "qwen4-35b-a3b-gsq-rco-iq3_xxs": "Qwen4 35B-A3B GSQ-RCO (IQ3_XXS)",
     }
     if filename in KNOWN_NAMES:
         return KNOWN_NAMES[filename]
@@ -304,14 +310,24 @@ def generate_friendly_name(filename):
     return base
 
 print(f"Connecting to endpoints...")
-key3 = load_strata_key()
 m1 = fetch_endpoint(url1)
 m2 = fetch_endpoint(url2)
-m3 = fetch_endpoint(url3, key3) if key3 else None
-if not key3:
-    print(f"[!] No Strata key: set STRATA_API_KEY, pass --strata-key, or point --strata-key-file at a"
-          f" readable copy ({strata_key_file} exists but is root-owned).", file=sys.stderr)
-
+# Strata is keyless by default: try without a key first and write "not-needed" into the agent
+# configs when that works.  Only use/send the optional key when the server asks for one.  This
+# keeps a missing or unreadable legacy key file from skipping the Strata sync altogether.
+strata_key_candidate = load_strata_key()
+strata_key_used = ""
+m3 = fetch_endpoint(url3, quiet=True)
+if m3 is None:
+    if strata_key_candidate:
+        m3 = fetch_endpoint(url3, strata_key_candidate)
+        if m3 is not None:
+            strata_key_used = strata_key_candidate
+    else:
+        # No key to try: re-probe with notices so a 401/403 is reported to the user.
+        m3 = fetch_endpoint(url3)
+strata_connected = m3 is not None
+strata_config_key = strata_key_used or "not-needed"
 if m1 is None and m2 is None and m3 is None:
     print(f"[ERROR] No endpoint answered ({url1}, {url2}, {url3})! Aborting.", file=sys.stderr)
     sys.exit(1)
@@ -391,8 +407,8 @@ def update_opencode_provider(prov_key, models_list, default_port, strata=False):
             "baseURL": f"http://localhost:{default_port}/v1",
             "timeout": 600000,
         }
-        # Strata gates /v1 behind a key; the llama-server endpoints do not.
-        opts["apiKey"] = strata_key if strata else "not-needed"
+        # Strata is keyless by default; send a key only when the server required one.
+        opts["apiKey"] = strata_config_key if strata else "not-needed"
         name = "Strata (:8090)" if strata else f"{prov_key} (:{default_port})"
         opencode_cfg["provider"][prov_key] = {
             "npm": "@ai-sdk/openai-compatible",
@@ -405,7 +421,7 @@ def update_opencode_provider(prov_key, models_list, default_port, strata=False):
     prov = opencode_cfg["provider"][prov_key]
     prov.setdefault("options", {})
     prov["options"]["baseURL"] = f"http://localhost:{default_port}/v1"
-    prov["options"]["apiKey"] = strata_key if strata else "not-needed"
+    prov["options"]["apiKey"] = strata_config_key if strata else "not-needed"
     prov["options"].setdefault("timeout", 600000)
     old_models = opencode_cfg["provider"][prov_key].get("models", {})
     new_models = {}
@@ -416,14 +432,10 @@ def update_opencode_provider(prov_key, models_list, default_port, strata=False):
         is_vis = is_vision_model(m)
         reasoning = has_reasoning(m)
         
-        entry = {}
-        if mid in old_models:
-            entry = copy.deepcopy(old_models[mid])
-            entry.setdefault("limit", {})["context"] = ctx
-            entry["limit"].setdefault("output", output_limit)
-        else:
-            entry["name"] = generate_friendly_name(mid)
-            entry["limit"] = {"context": ctx, "output": output_limit}
+        entry = copy.deepcopy(old_models[mid]) if mid in old_models else {}
+        entry["name"] = generate_friendly_name(mid)
+        entry.setdefault("limit", {})["context"] = ctx
+        entry["limit"]["output"] = output_limit
         
         if is_vis:
             entry["modalities"] = {"input": ["text", "image"], "output": ["text"]}
@@ -467,10 +479,17 @@ def update_pi_provider(prov_key, models_list, default_port, strata=False):
         pi_cfg["providers"][prov_key] = {
             "baseUrl": f"http://localhost:{default_port}/v1",
             "api": "openai-completions",
-            "apiKey": strata_key if strata else "not-needed",
+            "apiKey": strata_config_key if strata else "not-needed",
             "models": []
         }
-    old_models = {m["id"]: m for m in pi_cfg["providers"][prov_key].get("models", []) if "id" in m}
+    # Keep the provider identity in sync on every run (base URL, keyless/key auth, compat).
+    pi_prov = pi_cfg["providers"][prov_key]
+    pi_prov["baseUrl"] = f"http://localhost:{default_port}/v1"
+    pi_prov["api"] = "openai-completions"
+    pi_prov["apiKey"] = strata_config_key if strata else "not-needed"
+    if strata:
+        pi_prov["compat"] = {"supportsDeveloperRole": False, "supportsReasoningEffort": True}
+    old_models = {m["id"]: m for m in pi_prov.get("models", []) if "id" in m}
     new_list = []
     for m in models_list:
         mid = m["id"]
@@ -500,9 +519,6 @@ def update_pi_provider(prov_key, models_list, default_port, strata=False):
             entry.pop("reasoning", None)
         new_list.append(entry)
 
-    if strata:
-        prov = pi_cfg["providers"][prov_key]
-        prov["compat"] = {"supportsDeveloperRole": False, "supportsReasoningEffort": True}
     pi_cfg["providers"][prov_key]["models"] = new_list
 
 if m1 is not None:
@@ -634,18 +650,18 @@ def _hermes_entry(prov_key, models_list, strata=False, existing=None):
     ids = [m["id"] for m in models_list]
     models = {mid: {"context_length": extract_ctx_size(m)} for mid, m in zip(ids, models_list)}
     port = {k: p for k, p, _, _ in HERMES_PROVIDERS}[prov_key]
+    old = existing or {}
     entry = {
         "api": f"http://localhost:{port}/v1",
-        "api_key": strata_key if strata else "not-needed",
+        "api_key": "not-needed",
         "model": ids[0] if ids else "",
         "models": models,
         "models_discovered": True,
     }
-    old = existing or {}
-    if strata and not strata_key:
-        # Never blank a key that is already configured when none could be read this run
-        # (e.g. the root-owned key file was unreadable and no env/flag key was given).
-        entry["api_key"] = old.get("api_key") or ""
+    if strata:
+        # Connected keyless -> "not-needed"; connected with auth -> the key. If Strata was
+        # unreachable this run, keep the existing key instead of blanking it.
+        entry["api_key"] = strata_config_key if strata_connected else (old.get("api_key") or "not-needed")
     # Keep each entry's shape: a key hermes did not have is not introduced - except the ones the
     # Strata entry already used, which are kept for it.
     if strata or "default_model" in old:
