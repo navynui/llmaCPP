@@ -99,7 +99,13 @@ services:
     - /home/nui/dev/llmMobile/PROMPTS:/app/PROMPTS
     - /home/nui/dashboard:/mnt/dashboard:rw
     - /home/nui/dev/strata/Strata-data/state:/run/strata-state:ro
+    # Hybrid Agentic RAG sources (read-only): OKF knowledge bundle + CMMS fleet DB dir
+    - /home/nui/okf-knowledge:/data/okf:ro
+    - /home/nui/dev/cmms:/data/cmms:ro
+    # RAG index + Q&A cache persistence (WAL db survives rebuilds)
+    - /home/nui/llmaCPP/rag-data:/data/rag:rw
     environment:
+    - RAG_OKF_INDEX_PATH=/data/rag/rag_index.sqlite
     - LLM_COMPOSE_DIR=/llm-server
     - LLM_PROJECT_NAME=llmacpp
     - COMFYUI_HOST=host.docker.internal:8188
