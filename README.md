@@ -22,7 +22,7 @@ The Strata row in the UI (Port `8090`) is container **`strata`**, image
 along with its service block. The panel steers it by container name, and identifies a Strata server
 by **port 8090**, so nothing above the name changed. See `AGENTS.md` §7b.
 
-The primary runs the **Kmic-68 P100 fork** (`llama-server:kmic-dec-05`, source in `source-kmic-68/`), which is tuned for sm_60 and supports MTP, router mode, and per-model GPU splitting. The mini runs **upstream ggml-org/llama.cpp** (`llama-server:ggml-dec17`, source in `source-ggml/`), built for sm_60 + sm_61 with MTP and router mode. The **TheTom fork** (`source-thetom/`, TurboQuant KV `turbo4/3/2`) is kept as the rollback image.
+The primary runs the **Kmic-68 P100 fork** (`llama-server:kmic-dec-05`, source in `source-kmic-68/`), which is tuned for sm_60 and supports MTP, router mode, and per-model GPU splitting. Tested `ggml-dec26` on the P100 and it still trails Kmic on speed, so the primary stays on Kmic. The mini runs **upstream ggml-org/llama.cpp** (`llama-server:ggml-dec26`, source in `source-ggml/`), built for sm_60 + sm_61 with MTP and router mode. The **TheTom fork** (`source-thetom/`, TurboQuant KV `turbo4/3/2`) is kept as the rollback image.
 
 ## Key Features
 
@@ -64,10 +64,10 @@ Access the **llm-mobile** UI at `http://localhost:8000` to control both LLM serv
 ### Build the images
 ```bash
 ./script/build-kmic.sh --tag llama-server:kmic-dec-05     # primary, sm_60 only
-./script/build-ggml.sh --tag llama-server:ggml-dec17      # mini, sm_60 + sm_61
+./script/build-ggml.sh --tag llama-server:ggml-dec26      # mini, sm_60 + sm_61
 ./script/build-thetom.sh                                  # rollback image
 ```
-The ggml script builds `source-ggml/` with `CUDA_DOCKER_ARCH="60;61"` and tags the image `llama-server:ggml-dec17`. The Kmic script builds sm_60 only so the P100 tuning stays enabled.
+The ggml script builds `source-ggml/` with `CUDA_DOCKER_ARCH="60;61"` and tags the image `llama-server:ggml-dec26`. The Kmic script builds sm_60 only so the P100 tuning stays enabled.
 `build-ggml.sh --deploy` updates only the `llama-server-mini` image line and recreates only the mini service.
 
 ## Configuration Note

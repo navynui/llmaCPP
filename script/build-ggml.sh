@@ -6,8 +6,8 @@
 #   ./script/build-ggml.sh [--tag TAG] [--no-cache] [--deploy] [--yes]
 # Examples:
 #   ./script/build-ggml.sh
-#   ./script/build-ggml.sh --tag llama-server:ggml-dec17 --yes
-#   ./script/build-ggml.sh --tag llama-server:ggml-dec17 --deploy
+#   ./script/build-ggml.sh --tag llama-server:ggml-dec26 --yes
+#   ./script/build-ggml.sh --tag llama-server:ggml-dec26 --deploy
 
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

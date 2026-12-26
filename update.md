@@ -1,17 +1,17 @@
 # llmaCPP Source Update Log
 
-## Current State — 2026-12-17
+## Current State — 2026-12-26
 
 | Item | Value |
 |---|---|
 | Primary source | `source-kmic-68/` @ `p100-optimizations`, commit `4990369e6` (build 13636) |
-| Secondary source | `source-ggml/` @ `master`, commit `7b6f97fc5` (build 13436) |
+| Secondary source | `source-ggml/` @ `master`, commit `9835ebd03` (build 13721) |
 | Rollback source | `source-thetom/` @ `feature/turboquant-kv-cache`, commit `643956891` |
 | Primary image | `llama-server:kmic-dec-05` |
-| Secondary image | `llama-server:ggml-dec17` |
+| Secondary image | `llama-server:ggml-dec26` |
 | Rollback image | `llama-server:thetom-nov8` |
-| Mini rollback image | `llama-server:ggml-dec11` |
-| Rollback anchor | `llama-server:stable-2026-12-17` (= `kmic-dec-05`) |
+| Mini rollback image | `llama-server:ggml-dec17` |
+| Rollback anchor | `llama-server:stable-2026-12-26` (= `ggml-dec17`) |
 | Primary | `llama-server` → `llm-server`, port 8080, GPU 0 (P100) |
 | Secondary | `llama-server-mini` → `llm-server-mini`, port 8081, GPU 1 (1060) |
 | GPUs | 0 = Tesla P100 16 GB (sm_60), 1 = GTX 1060 6 GB (sm_61) |
@@ -22,6 +22,27 @@
 
 > `source/` no longer exists. `source-kmic-68/` builds the primary (P100) image;
 > `source-ggml/` builds the mini image; `source-thetom/` is the rollback.
+
+---
+
+## Update — 2026-12-26 (upstream ggml pull + rebuild `ggml-dec26` → mini; primary trial reverted to `kmic-dec-05`)
+
+- `source-kmic-68/` unchanged at `4990369e6` (no commits ahead on
+  `origin/p100-optimizations`). `source-ggml/` fast-forwarded `7b6f97fc5`
+  (Dec 17, build 13436) → `9835ebd03` (Dec 26, build 13721), 285 upstream
+  commits including Pascal MMQ dp4a layout refactor, MMVQ mat-vec grouping,
+  older-driver internal-ops crash fix, and server/router/KV cache fixes.
+- Built `CUDA_DOCKER_ARCH="60;61"`, target `server` →
+  `llama-server:ggml-dec26` (6.87 GB). `--version` →
+  `1.2.0-dev (build 13721, commit 9835ebd03)`.
+- Trial-deployed `ggml-dec26` to **both** servers
+  (`llama-server` + `llama-server-mini`); both health 200.
+- Tested `ggml-dec26` on the P100 (primary): still trails `kmic-dec-05` on
+  speed, so reverted **primary only** to `llama-server:kmic-dec-05`.
+  Mini remains on `llama-server:ggml-dec26`.
+- Compose backup: `compose-backup/docker-compose-2026-12-26-pre-ggml-212659.yml`
+  (primary `kmic-dec-05`, mini `ggml-dec17`). Rollback anchor:
+  `llama-server:stable-2026-12-26` (= `ggml-dec17`).
 
 ---
 
@@ -342,6 +363,7 @@ docker compose up -d --force-recreate llama-server llama-server-mini
 
 | Date | Event |
 |---|---|
+| 2026-12-26 | Mini → upstream ggml `9835ebd03` (`ggml-dec26`, build 13721, 60;61), 285 commits; Pascal MMQ/MMVQ CUDA refactors, server/router/KV fixes; trial on primary confirms it still trails Kmic on P100, primary reverted to `kmic-dec-05`; mini stays `ggml-dec26` |
 | 2026-12-17 | Mini → upstream ggml `7b6f97fc5` (`ggml-dec17`, build 13436, 60;61), 246 commits; q4_0/q8_0 direct in FA tile kernel, MUL_MAT_ID decode fix, dflash erf GELU; primary stays `kmic-dec-05`; `build-ggml.sh --deploy` fixed to touch mini only |
 | 2026-11-16 | Mini → upstream ggml `1d2e880ba` (`ggml-nov16`, 60;61), `modelg.ini` → q4_0; beats TheTom ~1.7x prefill at 131k; primary stays `kmic-nov9` |
 | 2026-08-15 | Consolidated to `llama-server:thetom-aug14`; deleted older images |
