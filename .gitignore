@@ -7,3 +7,4 @@ source-ggml/
 benchmark_results/
 llm_bench.db
 nanbeige-llamacpp/
+rag-data/rag_index.sqlite
