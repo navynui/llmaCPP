@@ -4,14 +4,13 @@ set -euo pipefail
 # update-models.sh — Sync the local agent configs with the running model servers
 #
 # Endpoints (OpenAI-compatible /v1/models):
-#   llama-cpp1: http://localhost:8080   Primary / Tesla P100      (no auth)
-#   llama-cpp2: http://localhost:8081   Secondary / GTX 1060      (no auth)
-#   strata:     http://localhost:8090   Strata / P100             (keyless; optional key supported)
+#   llama-cpp1: http://localhost:8080   Primary / RTX 3060 12 GB  (no auth)
+#   strata:     http://localhost:8090   Strata / RTX 3060 12 GB  (keyless; optional key supported)
 #
 # Writes (each backed up to <file>.bak first):
-#   ~/.config/opencode/opencode.jsonc   provider."llama-cpp1" / "llama-cpp2" / "strata"
-#   ~/.pi/agent/models.json             providers."llama-cpp1" / "llama-cpp2" / "strata"
-#   ~/.hermes/config.yaml               providers."LocalA" / "LocalB" / "Strata"
+#   ~/.config/opencode/opencode.jsonc   provider."llama-cpp1" / "strata" (stale llama-cpp2 removed)
+#   ~/.pi/agent/models.json             providers."llama-cpp1" / "strata" (stale llama-cpp2 removed)
+#   ~/.hermes/config.yaml               providers."LocalA" / "Strata" (stale LocalB removed)
 #
 # The Hermes file is edited surgically: only the `providers:` block is rewritten, so every other
 # setting, comment and the formatting in that 700-line file survive (a YAML round-trip would not
@@ -24,7 +23,6 @@ STRATA_KEY_FILE="${STRATA_KEY_FILE:-${HOME}/dev/strata/Strata-data/state/api-key
 
 HOST="127.0.0.1"
 PORT1="8080"
-PORT2="8081"
 PORT3="8090"
 STRATA_KEY="${STRATA_API_KEY:-}"          # empty: read from STRATA_KEY_FILE at run time
 DRY_RUN=0
@@ -42,7 +40,6 @@ Options:
   --dry-run              Show discovered models and planned updates without modifying files
   --host <ip>            Server host (default: 127.0.0.1)
   --port1 <port>         Primary (llama-server) port (default: 8080)
-  --port2 <port>         Secondary (llama-server) port (default: 8081)
   --port3 <port>         Strata port (default: 8090)
   --strata-key <key>     Optional Strata API key (only sent when the server requires auth)
   --strata-key-file <p>  Optional key file fallback (default: ${HOME}/dev/strata/Strata-data/state/api-key)
@@ -64,10 +61,6 @@ while [[ $# -gt 0 ]]; do
             ;;
         --port1)
             PORT1="$2"
-            shift 2
-            ;;
-        --port2)
-            PORT2="$2"
             shift 2
             ;;
         --port3)
@@ -96,24 +89,22 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-python3 - "$HOST" "$PORT1" "$PORT2" "$PORT3" "$DRY_RUN" \
+python3 - "$HOST" "$PORT1" "$PORT3" "$DRY_RUN" \
         "$OPENCODE_CONFIG" "$PI_CONFIG" "$HERMES_CONFIG" \
         "$STRATA_KEY" "$STRATA_KEY_FILE" << 'EOF'
 import sys, os, urllib.request, json, re, copy, shutil
 
 host = sys.argv[1]
 port1 = sys.argv[2]
-port2 = sys.argv[3]
-port3 = sys.argv[4]
-dry_run = sys.argv[5] == "1"
-opencode_path = os.path.expanduser(sys.argv[6])
-pi_path = os.path.expanduser(sys.argv[7])
-hermes_path = os.path.expanduser(sys.argv[8])
-strata_key = sys.argv[9] or ""
-strata_key_file = sys.argv[10]
+port3 = sys.argv[3]
+dry_run = sys.argv[4] == "1"
+opencode_path = os.path.expanduser(sys.argv[5])
+pi_path = os.path.expanduser(sys.argv[6])
+hermes_path = os.path.expanduser(sys.argv[7])
+strata_key = sys.argv[8] or ""
+strata_key_file = sys.argv[9]
 
 url1 = f"http://{host}:{port1}/v1/models"
-url2 = f"http://{host}:{port2}/v1/models"
 url3 = f"http://{host}:{port3}/v1/models"
 
 def load_strata_key():
@@ -311,7 +302,6 @@ def generate_friendly_name(filename):
 
 print(f"Connecting to endpoints...")
 m1 = fetch_endpoint(url1)
-m2 = fetch_endpoint(url2)
 # Strata is keyless by default: try without a key first and write "not-needed" into the agent
 # configs when that works.  Only use/send the optional key when the server asks for one.  This
 # keeps a missing or unreadable legacy key file from skipping the Strata sync altogether.
@@ -328,8 +318,8 @@ if m3 is None:
         m3 = fetch_endpoint(url3)
 strata_connected = m3 is not None
 strata_config_key = strata_key_used or "not-needed"
-if m1 is None and m2 is None and m3 is None:
-    print(f"[ERROR] No endpoint answered ({url1}, {url2}, {url3})! Aborting.", file=sys.stderr)
+if m1 is None and m3 is None:
+    print(f"[ERROR] No endpoint answered ({url1}, {url3})! Aborting.", file=sys.stderr)
     sys.exit(1)
 
 if m1 is not None:
@@ -338,13 +328,6 @@ if m1 is not None:
         print(f"    - {m['id']} (ctx: {extract_ctx_size(m)}, tags: {m.get('tags', [])})")
 else:
     print(f"[!] Primary ({url1}) unreachable, keeping existing config.")
-
-if m2 is not None:
-    print(f"[✓] Secondary ({url2}): {len(m2)} models found")
-    for m in m2:
-        print(f"    - {m['id']} (ctx: {extract_ctx_size(m)}, tags: {m.get('tags', [])})")
-else:
-    print(f"[!] Secondary ({url2}) unreachable, keeping existing config.")
 
 if m3 is not None:
     print(f"[✓] Strata ({url3}): {len(m3)} models found")
@@ -455,15 +438,15 @@ def update_opencode_provider(prov_key, models_list, default_port, strata=False):
 
 if m1 is not None:
     update_opencode_provider("llama-cpp1", m1, port1)
-if m2 is not None:
-    update_opencode_provider("llama-cpp2", m2, port2)
 if m3 is not None:
     update_opencode_provider("strata", m3, port3, strata=True)
+# The removed secondary service is retired; drop its stale provider.
+opencode_cfg.get("provider", {}).pop("llama-cpp2", None)
 
 # Verify default model in OpenCode
 curr_model = opencode_cfg.get("model", "")
 valid_models = []
-for pkey in ["llama-cpp1", "llama-cpp2", "strata"]:
+for pkey in ["llama-cpp1", "strata"]:
     if pkey in opencode_cfg.get("provider", {}):
         for mid in opencode_cfg["provider"][pkey].get("models", {}):
             valid_models.append(f"{pkey}/{mid}")
@@ -523,20 +506,20 @@ def update_pi_provider(prov_key, models_list, default_port, strata=False):
 
 if m1 is not None:
     update_pi_provider("llama-cpp1", m1, port1)
-if m2 is not None:
-    update_pi_provider("llama-cpp2", m2, port2)
 if m3 is not None:
     update_pi_provider("strata", m3, port3, strata=True)
+# The removed secondary service is retired; drop its stale provider.
+pi_cfg.get("providers", {}).pop("llama-cpp2", None)
 
 # ── Hermes ───────────────────────────────────────────────────────────────────────────
 # Hermes' config is ~700 lines of unrelated settings, comments and hand-tuning, and Hermes
 # rewrites this file itself, so it is edited as text rather than through a YAML dump: only the
-# `providers:` block is rebuilt, and inside it only the three providers this script owns
-# (LocalA, LocalB, Strata). A provider block that exists is replaced in place; one that does
-# not is appended inside the section. Every other byte of the file is left untouched.
+# `providers:` block is rebuilt, and inside it only the providers this script owns
+# (LocalA, Strata). A provider block that exists is replaced in place; one that does not is
+# appended inside the section. The retired LocalB entry is removed. Every other byte of the
+# file is left untouched.
 
 HERMES_PROVIDERS = (("LocalA", port1, "llama-cpp1", False),
-                    ("LocalB", port2, "llama-cpp2", False),
                     ("Strata", port3, "strata", True))
 
 
@@ -602,7 +585,7 @@ def _block_span(lines, key, indent):
 
 
 def update_hermes(text, models_by_port):
-    """Rebuild the LocalA / LocalB / Strata entries of `providers:`; return the new text."""
+    """Rebuild the LocalA / Strata entries of `providers:`; return the new text."""
     span = None
     for key, st in _top_level_starts(text):
         if key == "providers":
@@ -641,6 +624,14 @@ def update_hermes(text, models_by_port):
         else:
             first, last = sp
             body_lines = body_lines[:first] + replacement + body_lines[last + 1:]
+    # Drop retired providers (the removed secondary was LocalB).
+    for stale_key in ("LocalB",):
+        while True:
+            sp = _block_span(body_lines, stale_key, 2)
+            if sp is None:
+                break
+            first, last = sp
+            del body_lines[first:last + 1]
     trailing = "\n" if text[end - 1] == "\n" else ""
     return text[:start] + "\n".join([header, *body_lines]).rstrip("\n") + "\n" + trailing + text[end:]
 
@@ -679,11 +670,12 @@ def _hermes_entry(prov_key, models_list, strata=False, existing=None):
 # ── Hermes ───────────────────────────────────────────────────────────────────────────
 # The file is edited as text, not through a YAML dump: it is ~700 lines of unrelated settings
 # and comments that a round-trip would destroy. Only the `providers:` block is touched, and
-# inside it only the provider blocks this script owns (LocalA / LocalB / Strata): a block that
-# is there is replaced in place, one that is not is appended at the end of the section.
+# inside it only the provider blocks this script owns (LocalA / Strata): a block that is there
+# is replaced in place, one that is not is appended at the end of the section, and stale LocalB
+# is removed.
 
-# Build the new Hermes text (once the two llama-server lists and Strata's are known).
-models_by_port = {port1: m1 or [], port2: m2 or [], port3: m3 or []}
+# Build the new Hermes text (once the llama-server and Strata lists are known).
+models_by_port = {port1: m1 or [], port3: m3 or []}
 
 
 def _hermes_models_as_list(old_models):
@@ -696,7 +688,7 @@ def _hermes_models_as_list(old_models):
     return []
 
 
-for prov_key, port in (("LocalA", port1), ("LocalB", port2), ("Strata", port3)):
+for prov_key, port in (("LocalA", port1), ("Strata", port3)):
     if models_by_port[port] == [] and hermes_old.get(prov_key, {}).get("models"):
         models_by_port[port] = _hermes_models_as_list(hermes_old[prov_key]["models"])
 hermes_new = update_hermes(hermes_text, models_by_port) if hermes_text else update_hermes("", models_by_port)

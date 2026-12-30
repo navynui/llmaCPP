@@ -1,5 +1,8 @@
 # Strata + Muse-Glimmer 1.5 on Tesla P100 (`sm_60`) — blocker notes (2026-12-27)
 
+> **Historical.** The P100 and GTX 1060 were retired on 2026-12-30; the host now has a
+> single RTX 3060 12 GB (sm_86). Kept for reference only.
+
 Status: **blocked on P100 hardware** with the shipped Strata glimmer engine; **works on the GTX 1060 (sm_61)** with a CPU-FFN fallback.
 This file records the investigation so a future agent can retry hooking Muse-Glimmer to Strata on the P100 (sm_60) without redoing the diagnosis.
 

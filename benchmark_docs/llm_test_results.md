@@ -1,4 +1,8 @@
-# LLM Model Performance Log (P100 16GB)
+# LLM Model Performance Log (P100 16GB — Historical)
+
+> **Historical (June 2026).** These results were measured on the retired Tesla P100 16 GB.
+> The host now has a single RTX 3060 12 GB (sm_86) running Betelgeuse; figures are retained
+> for reference only.
 
 ## Complete Test Results (Ordered by Score)
 

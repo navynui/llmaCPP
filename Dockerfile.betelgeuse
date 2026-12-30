@@ -1,0 +1,104 @@
+# syntax=docker/dockerfile:1
+# Betelgeuse (llama.cpp fork) server image tuned for NVIDIA RTX 3060 12 GB (SM86).
+# Build context: source-betelgeuse/ (with basinkv checked out at b57cbb9 inside it).
+
+ARG CUDA_VERSION=13.3.0
+ARG UBUNTU_VERSION=24.04
+
+FROM docker.io/nvidia/cuda:${CUDA_VERSION}-devel-ubuntu${UBUNTU_VERSION} AS build
+
+ARG CUDA_ARCH=86
+ARG BETELGEUSE_VERSION=0.10.1
+ARG BUILD_JOBS=3
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential \
+        ca-certificates \
+        ccache \
+        cmake \
+        git \
+        libssl-dev \
+        liburing-dev \
+        python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Expose the CUDA driver stub to the linker (matches Betelgeuse CI).
+RUN set -eux; \
+    stub_dir=/usr/local/cuda/targets/x86_64-linux/lib/stubs; \
+    if [ ! -f "$stub_dir/libcuda.so" ]; then stub_dir=/usr/local/cuda/lib64/stubs; fi; \
+    test -f "$stub_dir/libcuda.so"; \
+    ln -sf libcuda.so "$stub_dir/libcuda.so.1"
+
+ENV LDFLAGS="-Wl,-rpath-link,/usr/local/cuda/targets/x86_64-linux/lib/stubs -Wl,-rpath-link,/usr/local/cuda/lib64/stubs"
+
+WORKDIR /app
+COPY . .
+
+RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+        -DBETELGEUSE_VERSION=${BETELGEUSE_VERSION} \
+        -DLLAMA_BUILD_IS_DEV=OFF \
+        -DGGML_CUDA=ON \
+        -DGGML_CCACHE=ON \
+        -DGGML_CUDA_FA=ON \
+        -DGGML_CUDA_GRAPHS=ON \
+        -DGGML_CUDA_ARCHITECTURES=${CUDA_ARCH} \
+        -DCMAKE_CUDA_ARCHITECTURES=${CUDA_ARCH} \
+        -DGGML_NATIVE=OFF \
+        -DGGML_AVX2=ON \
+        -DGGML_FMA=ON \
+        -DGGML_BMI2=ON \
+        -DGGML_F16C=ON \
+        -DBEL_GLIMMER_BASINKV=/app/basinkv \
+        -DLLAMA_BUILD_INKLING2_ENGINE=ON \
+        -DLLAMA_BUILD_SERVER=ON \
+        -DLLAMA_BUILD_TESTS=OFF \
+        -DLLAMA_BUILD_EXAMPLES=OFF \
+        -DLLAMA_USE_PREBUILT_UI=OFF \
+        -DLLAMA_BUILD_UI=OFF \
+        -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+        -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+        -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
+
+RUN cmake --build build --config Release --parallel ${BUILD_JOBS} --target bel-server \
+    && ccache --show-stats || true
+
+RUN mkdir -p /out/bin /out/lib \
+    && cp build/bin/bel-server /out/bin/bel-server \
+    && cp -a build/bin/lib*.so* /out/lib/
+
+# Runtime image
+FROM docker.io/nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu${UBUNTU_VERSION} AS runtime
+
+ARG BETELGEUSE_VERSION=0.10.1
+ARG APP_REVISION=unknown
+
+LABEL org.opencontainers.image.title="llama-server (Betelgeuse)" \
+      org.opencontainers.image.description="Betelgeuse server for llama.cpp (SM86 / RTX 3060)" \
+      org.opencontainers.image.version=${BETELGEUSE_VERSION} \
+      org.opencontainers.image.revision=${APP_REVISION} \
+      org.opencontainers.image.source="https://github.com/Betelgeuse-AI/Betelgeuse"
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        libgomp1 \
+        liburing2 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Some hosts only mount the driver under /usr/local/nvidia.
+ENV LD_LIBRARY_PATH=/usr/local/nvidia/lib64:/usr/local/nvidia/lib:/app/lib:${LD_LIBRARY_PATH}
+
+COPY --from=build /out/bin/bel-server /app/bel-server
+COPY --from=build /out/lib/ /app/lib/
+RUN ln -s /app/bel-server /app/llama-server
+
+WORKDIR /app
+EXPOSE 8080
+
+HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=5 \
+    CMD curl -fsS http://localhost:8080/health || exit 1
+
+ENTRYPOINT ["/app/bel-server"]

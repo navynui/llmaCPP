@@ -1,5 +1,8 @@
 # TODO — TheTom/llama-cpp-turboquant Experiment
 
+> **Historical (retired).** TheTom and the P100/GTX 1060 dual-GPU setup were retired on
+> 2026-12-30. Current stack: single RTX 3060 12 GB with Betelgeuse (`llama-server:betelgeuse-dec30`).
+
 > ## ✅ STATUS (2026-08-05): PROMOTED — TheTom is the new workhorse
 > The stack is LIVE on `llama-server:latest` (= TheTom `218fa988d87d`, formerly `:thetom`).
 > `docker-compose.override.yml` removed; both servers healthy (200/200).

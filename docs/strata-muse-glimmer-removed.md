@@ -1,5 +1,8 @@
 # Muse-Glimmer removed from Strata (2026-12-28)
 
+> **Historical.** The P100/GTX 1060 hardware era ended on 2026-12-30; current host is a
+> single RTX 3060 12 GB (sm_86). Kept for reference only.
+
 Status: **removed from the Strata stack on this PC**. Strata now serves only the two Qwen4
 models (`swift-qwen4-35b-a3b-gsq-rco-iq3_xxs` and `qwen4-35b-a3b-gsq-rco-iq3_xxs`).
 

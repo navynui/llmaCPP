@@ -82,7 +82,7 @@ Same command as Phase 1 with `--tag new-llama-server`. Compare:
 
 ## Phase 5 (optional) — Strata side
 
-Strata and llama-server share the P100 (16 GB) and the GSQ set needs ~15.5 GB VRAM, so **unload llama-server first** and free host RAM (Strata's guard wants 18 GB MiB available + 15 GB MiB VRAM).
+Strata and llama-server share the single RTX 3060 12 GB and cannot both hold a model, so **unload llama-server first** and free host RAM (Strata's guard wants 18 GB MiB available + 11,000 MiB free VRAM; after a Qwen4 load and expert cache, ~11.1 GiB of the 12 GB is used).
 
 ### Strata re-prep — important finding
 

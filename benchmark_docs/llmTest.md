@@ -26,7 +26,7 @@ The Benchmark Module will be implemented as a discrete logical unit within the e
 | model_id | TEXT PRIMARY KEY | Normalized from filename; strip `.gguf`, lowercase. e.g., `qwen3.6-35b-a3b-uncensored-hauhaucs-aggressive-iq3_m` |
 | name | TEXT NOT NULL | Human-readable name (e.g., `Qwen3.6-35B-A3B-Uncensored`) |
 | quantization | TEXT | e.g., `IQ3_M`, `Q4_K_M` |
-| vram_fit | TEXT | Estimated VRAM requirement (e.g., `~17GB`). May be validated against P100's 16GB ceiling. |
+| vram_fit | TEXT | Estimated VRAM requirement (e.g., `~17GB`). May be validated against the RTX 3060's 12GB ceiling. |
 | status | TEXT DEFAULT 'pending' | `active` / `rejected` / `pending` — **not** derived from tier score; reflects operational readiness on the target hardware |
 | notes | TEXT | Qualitative findings (hallucinations, logic strength, etc.) |
 
@@ -171,7 +171,7 @@ Tiers are computed at query time from the total score — no separate `tier` col
 - `< 40` → ❌ Underperformer for this hardware config
 
 ### VRAM Ceiling Handling
-Models exceeding the P100's 16GB hard limit should be flagged via status = `'rejected'` or a dedicated `vramp_exceeds_limit` boolean (TBD). Models that are technically loadable but require CPU offloading (which tanks performance to unusable levels, e.g., <5 t/s) should also receive appropriate flagging — they belong in the Underperformer tier.
+Models exceeding the RTX 3060's 12GB hard limit should be flagged via status = `'rejected'` or a dedicated `vramp_exceeds_limit` boolean (TBD). Models that are technically loadable but require CPU offloading (which tanks performance to unusable levels, e.g., <5 t/s) should also receive appropriate flagging — they belong in the Underperformer tier.
 
 ### Data Retention Strategy (TBD)
 The current design stores one entry per model. If models are re-tested with different quantizations or context lengths, a new `test_runs` record is created. Consider:
@@ -243,4 +243,4 @@ The implementation will follow a "Build $\rightarrow$ Test $\rightarrow$ Commit"
 - **Tiers are score-derived, not stored separately**: Tier badges are computed at query time from total score. This means UI must be responsive to score changes without requiring a separate "recalculate tiers" action.
 - **Single source of truth for scores is the DB**: The manual cross-check between `llm_test_results.md` and `llm_scoring.md` (documented in the benchmark routine) should become unnecessary once all scoring data lives in the database. Score verification via UI is a v2 goal.
 - **Corrupted test outputs are expected**: Models like `gemma-4-12b-it-Q4_K_M` produce completely garbled output on context-limit failures (50% cut off repeated). The import endpoint must handle these gracefully — log a warning, skip the corrupted round if possible, never crash.
-- **P100 16GB is the reference platform**: VRAM estimates and tier assignments assume this hardware. Scores for models running on different hardware with CPU offloading should be flagged as incomparable.
+- **RTX 3060 12GB is the reference platform**: VRAM estimates and tier assignments assume this hardware. Scores for models running on different hardware with CPU offloading should be flagged as incomparable.

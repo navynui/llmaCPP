@@ -1,5 +1,9 @@
 # llama-bench — Quick Tuning for `spec-draft-n-max/min`
 
+> **Historical Pascal guide.** The current stack is a single RTX 3060 12 GB (sm_86) running
+> Betelgeuse on port 8080; the P100/GTX 1060, `llama-server-mini`, port 8081, and `modelg.ini`
+> references below are obsolete.
+
 Offline throughput tester. Unlike `speed-bench` (needs running `llama-server`), `llama-bench` loads `target+draft` directly — best for sweeping `n_max/n_min` in 30s per point.
 
 > Server image `llama-server:thetom-aug29` is `target server` only and has no `llama-bench` binary. Build it from `source-thetom`.

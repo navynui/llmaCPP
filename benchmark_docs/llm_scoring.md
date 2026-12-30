@@ -1,4 +1,9 @@
-# 📊 LLM Model Scoring Report (P100 16GB)
+# 📊 LLM Model Scoring Report (P100 16GB — Historical)
+
+> **Historical (2026-06-05).** These results were measured on the retired Tesla P100 16 GB.
+> The host now has a single RTX 3060 12 GB (sm_86) running Betelgeuse; figures are retained
+> for reference only.
+
 **Date:** June 5, 2026  
 **Base Speed Normalization:** `60 t/s` = 25 pts | **Total Max Score:** 100 pts
 

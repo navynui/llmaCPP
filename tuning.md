@@ -3,6 +3,10 @@
 A running record of performance tuning decisions for the llmaCPP stack.
 Each section documents the model, the hardware context, the numbers used, and the reasoning.
 
+> **Hardware history:** entries dated before 2026-12-30 describe the retired Tesla P100
+> 16 GB + GTX 1060 6 GB system. Current hardware is a single RTX 3060 12 GB running
+> Betelgeuse; current values live in `models/models.ini`, `AGENTS.md`, and `README.md`.
+
 ---
 
 ## 2026-08-15 — Qwen3.8-27B-IQ4_XS (primary server, port 8080)

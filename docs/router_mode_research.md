@@ -1,5 +1,8 @@
 # llama.cpp Router Mode: Dynamic Model Switching via INI Presets
 
+> **Historical context:** examples below use the retired P100 16 GB / GTX 1060 6 GB hardware.
+> Router-mode guidance still applies to the current single RTX 3060 12 GB / Betelgeuse stack.
+
 ## Summary
 
 llama.cpp's `llama-server` supports a **router mode** that lets you define multiple models in an `.ini` preset file and switch between them **on-the-fly without restarting the container**. Requests are routed automatically based on the `"model"` field sent by the client.

@@ -1,5 +1,8 @@
 # Building `strata-glimmer` for Tesla P100 (`sm_60`)
 
+> **Historical (2026-12-27).** The Tesla P100 was retired on 2026-12-30; the host now has a
+> single RTX 3060 12 GB (sm_86). This guide is kept for reference only.
+
 This guide walks through building a standalone `strata-glimmer` binary with `sm_60` (Pascal / Tesla P100) support using a CUDA 12.9 Docker container, smoke-testing it on GPU 0, and wiring it into your `~/dev/strata` Docker Compose stack.
 
 > **Note:** Because CUDA 13 dropped Pascal support, you must use CUDA 12.x (`nvidia/cuda:12.9.1-devel-ubuntu22.04`). The glimmer `.cuh` kernels contain pre-`sm_61` fallback guards, so compilation is feasible, though running `strata-glimmer` on `sm_60` is **unvalidated** upstream.

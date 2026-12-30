@@ -1,5 +1,8 @@
 # MTP speculative-decoding sweep on the P100 — llama-server vs Strata — 2026-12-27
 
+> **Historical.** The Tesla P100 was retired on 2026-12-30; the host now has a single
+> RTX 3060 12 GB (sm_86) running Betelgeuse. Kept for reference only.
+
 Goal: find the best MTP draft depth (`n-max`) and acceptance gate (`p-min`) for the
 Qwen4-35B-A3B GSQ-RCO IQ3_XXS model ("Swift") on the P100, comparing the two
 inference stacks that share the card:

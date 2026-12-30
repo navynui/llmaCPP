@@ -1,4 +1,10 @@
 # Hardware Specification Change & Infrastructure Optimization Blueprint
+
+> **Historical / superseded (2026-12-30).** This blueprint describes the retired dual-GPU
+> Tesla P100 16 GB + GTX 1060 6 GB system. The server now has a single RTX 3060 12 GB
+> (sm_86) running Betelgeuse; see `AGENTS.md` and `docker-compose.yml` for the current
+> configuration. Do not apply the multi-GPU or tensor-split instructions below.
+
 **Target System:** Local AI Acceleration Server (CachyOS / Linux x86_64)
 **Intended Reader:** DevOps Agents, System Automation Scripts, LLM Context Engineers
 **Source Configurations:** `docker-compose.yml` (llama-server + llm-manager) & ComfyUI compose stack

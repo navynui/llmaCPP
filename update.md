@@ -1,27 +1,91 @@
 # llmaCPP Source Update Log
 
-## Current State — 2026-12-26
+## Current State — 2026-12-30
 
 | Item | Value |
 |---|---|
-| Primary source | `source-kmic-68/` @ `p100-optimizations`, commit `4990369e6` (build 13636) |
-| Secondary source | `source-ggml/` @ `master`, commit `9835ebd03` (build 13721) |
-| Rollback source | `source-thetom/` @ `feature/turboquant-kv-cache`, commit `643956891` |
-| Primary image | `llama-server:kmic-dec-05` |
-| Secondary image | `llama-server:ggml-dec26` |
-| Rollback image | `llama-server:thetom-nov8` |
-| Mini rollback image | `llama-server:ggml-dec17` |
-| Rollback anchor | `llama-server:stable-2026-12-26` (= `ggml-dec17`) |
-| Primary | `llama-server` → `llm-server`, port 8080, GPU 0 (P100) |
-| Secondary | `llama-server-mini` → `llm-server-mini`, port 8081, GPU 1 (1060) |
-| GPUs | 0 = Tesla P100 16 GB (sm_60), 1 = GTX 1060 6 GB (sm_61) |
-| Primary build arch | `CUDA_DOCKER_ARCH=60` (sm_60 only) |
-| Secondary build arch | `CUDA_DOCKER_ARCH="60;61"` |
+| Primary source | `source-betelgeuse/` @ `main`, commit `f9ae1a96c` (`v0.10.1-116-gf9ae1a96c`) + pinned BasinKV `b57cbb9e` |
+| Primary image | `llama-server:betelgeuse-dec30` |
+| Legacy sources (retired) | `source-kmic-68/` @ `p100-optimizations` `4990369e6`; `source-ggml/` @ `master` `9835ebd03`; `source-thetom/` @ `feature/turboquant-kv-cache` `643956891` |
+| Legacy images (retired) | `llama-server:kmic-dec-05`, `llama-server:ggml-dec26`, `llama-server:thetom-nov8` |
+| Primary | `llama-server` → `llm-server`, port 8080, GPU 0 (RTX 3060 12 GB) |
+| Secondary | **removed** — `llama-server-mini` (port 8081) deleted from `docker-compose.yml` |
+| GPUs | 0 = NVIDIA GeForce RTX 3060 12 GB (sm_86); single GPU, P100 and GTX 1060 retired |
+| Primary build arch | CUDA 13.3, `GGML_CUDA_ARCHITECTURES=86` / `CMAKE_CUDA_ARCHITECTURES=86` |
 | Primary KV | `q4_0` / `q4_0` |
-| Secondary KV | `q4_0` / `q4_0` |
+| Primary router | `--models-preset /models/models.ini --models-max 1` |
+| Build tooling | `Dockerfile.betelgeuse`, `script/build-betelgeuse.sh` |
 
-> `source/` no longer exists. `source-kmic-68/` builds the primary (P100) image;
-> `source-ggml/` builds the mini image; `source-thetom/` is the rollback.
+> `source/` no longer exists. `source-betelgeuse/` builds the primary (RTX 3060) image.
+> `source-kmic-68/`, `source-ggml/`, and `source-thetom/` are retired Pascal-era sources kept only
+> for history. The Tesla P100 and GTX 1060 were removed permanently on 2026-12-30.
+
+---
+
+## Update — 2026-12-30 (RTX 3060 12 GB single-GPU migration; Betelgeuse primary, `llama-server-mini` removed)
+
+- **Hardware:** retired the Tesla P100 16 GB (sm_60) and GTX 1060 6 GB (sm_61).
+  The host now has a single **NVIDIA GeForce RTX 3060 12 GB** (GA106, sm_86,
+  PCI `01:00.0`). Driver stays `nvidia-580xx` `580.196.11` (supports sm_86; no
+  driver change). Docker build uses CUDA 13.3; the Intel UHD 630 iGPU is not CUDA.
+- **Strata:** retuned for the RTX 3060 in `~/dev/strata` (commit `a1ac953`):
+  `STRATA_MIN_FREE_VRAM_MIB=11000`, `VRAM_RESERVE_MIB=1024`,
+  `VISION_ELASTIC_MIB=2560`, `STRATA_MIN_FREE_RAM_MIB=18000`, `--expert-cache auto`,
+  lazy start, idle unload 900 s. Verified `/health` 200 and Swift-Qwen4 load
+  (~12.6 s, ~10.6 GiB VRAM) before unloading.
+- **MQTT telemetry:** fixed in `~/dev/llmWEB` commit `f01af87` (pushed): the single
+  RTX 3060 values are mapped into the legacy `tesla_p100_temp` topics; the removed
+  GTX topics report 0.
+- **Betelgeuse source:** cloned `source-betelgeuse/` (`main` @
+  `f9ae1a96cfc2d0fe1d98818414d1e5e17f43936e`, `v0.10.1-116-gf9ae1a96c`) and added
+  it to `.gitignore`. Pinned BasinKV at
+  `b57cbb9e32d259c71356d2ab4ae47db08f2a8854` in `source-betelgeuse/basinkv`.
+- **Build tooling:** added `Dockerfile.betelgeuse` and executable
+  `script/build-betelgeuse.sh` (upstream `.devops/cuda.Dockerfile` expects
+  `llama-server`, while CMake produces `bel-server`; the image copies `bel-server`,
+  its `.so` libs and BasinKV, and symlinks `llama-server`). Build command:
+  `docker build --build-arg CUDA_ARCH=86 --build-arg APP_REVISION=f9ae1a96c -f Dockerfile.betelgeuse --target runtime -t llama-server:betelgeuse-dec30 source-betelgeuse`.
+- **Image:** `llama-server:betelgeuse-dec30` (ID `e7900f3adf91...`, 4.09 GB,
+  GNU 13.3.0, sm_86 / CUDA 13.3). `--version` → `0.10.1 (build 1543, commit
+  f9ae1a96c)`; `--list-devices` → `CUDA0: NVIDIA GeForce RTX 3060 (11909 MiB,
+  11796 MiB free)`. Flags confirmed: `--models-preset`, `--models-max`,
+  `--glimmer-mode`, `--reasoning-preserve`, `--lazy-mode`, `--moe-cache-mib`,
+  `--ple`, `--allow-unauthenticated-tools`, `--fit`, `--flash-attn`.
+- **Compose:** backed up pre-change compose to
+  `compose-backup/docker-compose-2026-12-30-pre-betelgeuse-150439.yml`.
+  `docker-compose.yml` now has `llama-server` (container `llm-server`, port 8080,
+  image `llama-server:betelgeuse-dec30`, `device_ids: ['0']`, router mode
+  `/models/models.ini`, `--models-max 1`) and `llm-mobile`; the
+  `llama-server-mini` service (GTX 1060, port 8081) was removed. `docker compose
+  config --services` → `llama-server`, `llm-mobile`.
+- **Router / presets:** `/health` 200; `/v1/models` lists 7 presets. All 7 loaded
+  and completed a prompt on the RTX 3060 (no OOM), then unloaded to 4 MiB idle VRAM:
+  - `NVIDIA-Nemotron-Labs-3-Elastic-12B-A2B.i1-Q5_K_M.gguf` — 129.8 tok/s
+  - `Nemotron-3.5-Bolt-E4B-DFlash-BF16.gguf` (DFlash) — 31.9 tok/s
+  - `Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS.gguf` — 46.1 tok/s (MTP, reasoning preserved)
+  - `Swift-Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS.gguf` — 49.2 tok/s (MTP, reasoning preserved)
+  - `gemma-4-12B-it-qat-UD-Q4_K_XL.gguf` (MTP + mmproj, c=65536, ubatch 2048) — 70.6 tok/s
+  - `Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf` — 8.8 tok/s (32k ctx, no draft)
+  - `Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf` — 21.9 tok/s (32k ctx, no draft)
+  Qwen4/Swift presets tuned in `models/models.ini` to `ncmoe = 25`,
+  `moe-cache-mib = 1024`, `ubatch-size = 512`. The local Muse-Glimmer weights are
+  Strata GSQ/UD IQ3 quants (not the Betelgeuse-Glimmer FQ4_G256 / 11285113248-byte
+  IQ3 targets), and their 1.8 GB drafters OOM beside the 30B target on 12 GB; the
+  presets now use `fit = 1` without speculative decoding and load successfully.
+- **VRAM constraint:** Strata and `llama-server` cannot both hold models on the
+  12 GB RTX 3060 (host has 31 GiB RAM). Keep one loaded at a time; both services
+  are healthy and idle/unloaded after verification.
+- **Agent configs:** updated `script/update-models.sh` to drop the secondary
+  endpoint/port 8081, remove stale `llama-cpp2` / `LocalB` providers, and sync only
+  `llama-cpp1` (:8080) and `strata` (:8090). Ran it; OpenCode/Pi now carry only
+  `llama-cpp1` (7 Betelgeuse presets) + `strata` (2 Strata models), and Hermes has
+  `LocalA` + `Strata`; Hermes auxiliary/delegation references to the removed
+  `LocalB` were retargeted to `LocalA` (:8080) with `gemma-4-12B`.
+- **Docs:** rewrote `README.md` and `AGENTS.md` for the single RTX 3060 +
+  Betelgeuse stack; updated `docs/mtp-ab-procedure.md` for single 3060/12 GB;
+  marked legacy Pascal docs/sweeps and `docs/llama-bench.md` historical;
+  updated `benchmark_docs/` for the 12 GB ceiling and marked P100-era results
+  historical; updated this log's Current State table.
 
 ---
 

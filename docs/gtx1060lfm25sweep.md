@@ -1,5 +1,8 @@
 # GTX1060 LFM2.5-2.6B DSpark Sweep — 2026-08-29
 
+> **Historical.** The GTX 1060 6 GB was retired on 2026-12-30; the host now has a single
+> RTX 3060 12 GB (sm_86). These sweep results are retained for reference only.
+
 **Hardware:** `GTX 1060 6GB (sm61)` isolated (`--gpus device=1`), `P100` idle.  
 **Image:** `llama-server:thetom-aug29` (60;61, `lfm2.cpp` `t_layer_inp` fix + `mmvq-tq` Pascal guard).  
 **Models:** `LFM2.5-2.6B-Q8_0.gguf` (2.7G) + `LFM2.5-2.6B-DSpark-Q8_0.gguf` (340M, `dflash.block_size=9`, `target_layers=[3,10,18,22,28]`).  

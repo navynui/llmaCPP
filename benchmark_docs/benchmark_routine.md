@@ -1,4 +1,4 @@
-# LLM Model Benchmark Routine (P100 16GB)
+# LLM Model Benchmark Routine (RTX 3060 12GB)
 
 ## Step-by-Step Process
 
@@ -33,7 +33,7 @@ From the JSON, pull out these numbers:
 - [ ] Are all ranks sequential and correct?
 - [ ] Is the ranking table sorted by final score descending?
 - [ ] Does the score in `llm_test_results.md` match the score in `llm_scoring.md`?
-- [ ] Are VRAM estimates accurate for the P100's 16GB limit?
+- [ ] Are VRAM estimates accurate for the RTX 3060's 12GB limit?
 - [ ] Has the "Notes on Data Extraction" section been updated if new extraction methods were used?
 
 ### 6. Log Completion
@@ -45,15 +45,15 @@ Reply with:
 ---
 
 ## Quick Reference
-- **P100 VRAM Ceiling:** 16GB hard limit. Anything >15GB needs careful context tuning or aggressive quantization (IQ4_XS, IQ3_S).
+- **RTX 3060 VRAM Ceiling:** 12GB hard limit. Anything >11GB needs careful context/fit tuning, CPU expert offload, or aggressive quantization (IQ4_XS, IQ3_XXS).
 - **Speed Sweet Spot:** >25 t/s is interactive; <10 t/s feels sluggish.
-- **Best Overall Pick (Current):** Hermes-3-Llama-3.1-8B.Q4_K_M (~34 t/s) or Granite 4.1 8B Q4_K_M (~29.5 t/s). For speed-only: Hermes-3-Llama-3.2-3B (~60 t/s, ~2GB).
+- **Historical P100-era picks (re-benchmark on RTX 3060):** Hermes-3-Llama-3.1-8B.Q4_K_M (~34 t/s) or Granite 4.1 8B Q4_K_M (~29.5 t/s). Current production presets live in `models/models.ini`.
 
 ---
 
 ## 🧮 Scoring Methodology & Weighting System (v1.0)
 
-This benchmark applies a **100-point weighted scoring system** across 6 metrics to evaluate LLM performance on local inference hardware (P100 16GB). Scores directly inform model selection for routing, agentic tasks, or batch processing.
+This benchmark applies a **100-point weighted scoring system** across 6 metrics to evaluate LLM performance on local inference hardware (RTX 3060 12GB). Scores directly inform model selection for routing, agentic tasks, or batch processing.
 
 ### 🔢 Metric Weights & Max Points
 | Category | Max Points | Weight % | Primary Focus | Evaluation Criteria |
