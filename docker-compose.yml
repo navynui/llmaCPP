@@ -88,6 +88,16 @@ services:
     # shared state volume, so it survives image updates untouched.
     - STRATA_URL=http://host.docker.internal:8090
     - STRATA_API_KEY_FILE=/run/strata-state/api-key
+    # Host `tela serve` video generation API (services/video/). The host
+    # systemd user unit `tela-serve.service` listens on 0.0.0.0:8787 (the
+    # container cannot reach host ports blocked by ufw, and 8765 is not
+    # allowed; 8787 is). If tela is started with --api-key, also set
+    # TELA_API_KEY or TELA_API_KEY_FILE (mount the key file read-only, e.g.
+    # /run/tela-state/api-key).
+    - TELA_URL=http://host.docker.internal:8787
+    # Quality-mode renders (base INT8 checkpoint, 20 steps + CFG) can take ~40+ min under
+    # host-RAM pressure; the default 3600 s killed one mid-render (timed out after 1 h).
+    - TELA_JOB_TIMEOUT_SECONDS=7200
     extra_hosts:
     - host.docker.internal:host-gateway
     depends_on:
