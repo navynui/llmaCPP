@@ -77,6 +77,9 @@ services:
     - /home/nui/dev/cmms:/data/cmms:ro
     # RAG index + Q&A cache persistence (WAL db survives rebuilds)
     - /home/nui/llmaCPP/rag-data:/data/rag:rw
+    # Host user D-Bus bus so the App Manager can control host systemd units
+    # (tela-serve.service) via dbus-next; UID 1000 is the host user (nui).
+    - /run/user/1000/bus:/run/user/1000/bus
     environment:
     - RAG_OKF_INDEX_PATH=/data/rag/rag_index.sqlite
     - LLM_COMPOSE_DIR=/llm-server
@@ -94,6 +97,7 @@ services:
     # TELA_API_KEY or TELA_API_KEY_FILE (mount the key file read-only, e.g.
     # /run/tela-state/api-key).
     - TELA_URL=http://host.docker.internal:8787
+    - SYSTEMD_USER_BUS=/run/user/1000/bus
     # Quality-mode renders (base INT8 checkpoint, 20 steps + CFG) can take ~40+ min under
     # host-RAM pressure; the default 3600 s killed one mid-render (timed out after 1 h).
     - TELA_JOB_TIMEOUT_SECONDS=7200
