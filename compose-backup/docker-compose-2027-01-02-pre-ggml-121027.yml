@@ -1,0 +1,112 @@
+services:
+  llama-server:
+    image: llama-server:betelgeuse-dec30
+    container_name: llm-server
+    restart: unless-stopped
+    # Engine-pair guard: this server and Strata (~/dev/strata, port 8090) share
+    # the RTX 3060 12 GB and 32 GB of RAM — only one may hold weights at a
+    # time. Both come up lazy/unloaded, so co-running the containers is safe;
+    # llm-mobile (services/engine_guard.py) refuses any load here — chat, /models/load,
+    # container start/restart, benchmark — while Strata has a model resident, and
+    # Strata's own before_load hook (gsq/preload-check.sh) refuses while a model
+    # is resident here. Don't send raw loads to :8080 while Strata is busy.
+    cap_add:
+    - IPC_LOCK
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    ports:
+    - 8080:8080
+    volumes:
+    - /home/nui/llmaCPP/models:/models
+    deploy:
+      resources:
+        reservations:
+          devices:
+          - driver: nvidia
+            device_ids: ['0'] # RTX 3060 12 GB (only NVIDIA GPU)
+            capabilities: [gpu]
+    environment:
+    - LLAMA_SPEC_SAMPLE_TEMP=0
+    - LLAMA_SPEC_DRAFT_TOPK=20
+    command: >
+      --models-preset /models/models.ini
+      --host 0.0.0.0
+      --port 8080
+      -np 1
+      --flash-attn on
+      --threads 8
+      --repeat-penalty 1.1
+      --models-max 1
+      --tools all
+      --allow-unauthenticated-tools
+
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  llm-mobile:
+    # One image, one tag: the build is `llmacpp-llm-mobile:latest` (the default compose build
+    # tag; no `image:` is pinned on purpose, so there is never a second tag to drift from it).
+    # This build is the one that manages the Strata container `strata` — it runs the Qwen4
+    # models on strata:0.2.44-qwen4-pascal-gsqmtp. The registry entry that names the container
+    # is services/docker_svc.py in /home/nui/dev/llmMobile.
+    build: /home/nui/dev/llmMobile
+    container_name: llm-mobile
+    restart: unless-stopped
+    ports:
+    - 8000:8000
+    - 8002:8001
+    volumes:
+    - /var/run/docker.sock:/var/run/docker.sock
+    - /home/nui/llmaCPP:/llm-server
+    - /home/nui/llmaCPP/models:/models
+    - /home/nui/llmaCPP/llm_bench.db:/app/llm_bench.db
+    - /home/nui/llmaCPP/benchmark_results:/app/benchmark_results
+    - /home/nui/.hermes:/mnt/hermes
+    - /home/nui/.pi:/mnt/pi:rw
+    - /home/nui/.local/share/uv:/home/nui/.local/share/uv:ro
+    - /home/nui/dev/ComfyUI/output:/comfyui-output
+    - /home/nui/dev/llmMobile/PROMPTS:/app/PROMPTS
+    - /home/nui/dashboard:/mnt/dashboard:rw
+    - /home/nui/dev/strata/Strata-data/state:/run/strata-state:ro
+    # Hybrid Agentic RAG sources (read-only): OKF knowledge bundle + CMMS fleet DB dir
+    - /home/nui/okf-knowledge:/data/okf:ro
+    - /home/nui/dev/cmms:/data/cmms:ro
+    # RAG index + Q&A cache persistence (WAL db survives rebuilds)
+    - /home/nui/llmaCPP/rag-data:/data/rag:rw
+    environment:
+    - RAG_OKF_INDEX_PATH=/data/rag/rag_index.sqlite
+    - LLM_COMPOSE_DIR=/llm-server
+    - LLM_PROJECT_NAME=llmacpp
+    - COMFYUI_HOST=host.docker.internal:8188
+    # The Strata server the manager steers: port 8090 (container `strata` publishes it),
+    # serving the Qwen4-35B-A3B models on the RTX 3060. The API key is the one in the
+    # shared state volume, so it survives image updates untouched.
+    - STRATA_URL=http://host.docker.internal:8090
+    - STRATA_API_KEY_FILE=/run/strata-state/api-key
+    # Host `tela serve` video generation API (services/video/). The host
+    # systemd user unit `tela-serve.service` listens on 0.0.0.0:8787 (the
+    # container cannot reach host ports blocked by ufw, and 8765 is not
+    # allowed; 8787 is). If tela is started with --api-key, also set
+    # TELA_API_KEY or TELA_API_KEY_FILE (mount the key file read-only, e.g.
+    # /run/tela-state/api-key).
+    - TELA_URL=http://host.docker.internal:8787
+    # Quality-mode renders (base INT8 checkpoint, 20 steps + CFG) can take ~40+ min under
+    # host-RAM pressure; the default 3600 s killed one mid-render (timed out after 1 h).
+    - TELA_JOB_TIMEOUT_SECONDS=7200
+    extra_hosts:
+    - host.docker.internal:host-gateway
+    depends_on:
+      llama-server:
+        condition: service_healthy
+    networks:
+      - default
+      - kokoro_default
+
+networks:
+  kokoro_default:
+    external: true

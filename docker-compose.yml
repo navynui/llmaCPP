@@ -1,6 +1,6 @@
 services:
   llama-server:
-    image: llama-server:betelgeuse-dec30
+    image: llama-server:ggml-jan02
     container_name: llm-server
     restart: unless-stopped
     # Engine-pair guard: this server and Strata (~/dev/strata, port 8090) share

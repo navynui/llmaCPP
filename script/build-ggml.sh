@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # build-ggml.sh — build the upstream ggml-org/llama.cpp server image (source-ggml)
-# Pascal target: P100 (sm_60) + GTX 1060 (sm_61).
+# Target: RTX 3060 12 GB (SM86), single GPU, router mode.
 #
 # Usage:
 #   ./script/build-ggml.sh [--tag TAG] [--no-cache] [--deploy] [--yes]
 # Examples:
 #   ./script/build-ggml.sh
-#   ./script/build-ggml.sh --tag llama-server:ggml-dec26 --yes
-#   ./script/build-ggml.sh --tag llama-server:ggml-dec26 --deploy
+#   ./script/build-ggml.sh --tag llama-server:ggml-jan02 --yes
+#   ./script/build-ggml.sh --tag llama-server:ggml-jan02 --deploy
 
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/source-ggml"
 COMPOSE="$ROOT/docker-compose.yml"
-ARCH="60;61"
+ARCH="86"
 DEFAULT_TAG="llama-server:ggml-$(date +%Y%m%d)"
 TAG="$DEFAULT_TAG"
 NOCACHE=""
@@ -31,11 +31,11 @@ usage(){
 Usage: $(basename "$0") [options]
   --tag TAG     image tag (default: $DEFAULT_TAG)
   --no-cache    docker build --no-cache
-  --deploy      recreate the secondary (llama-server-mini) after a successful build
+  --deploy      recreate the primary (llama-server) after a successful build
   --yes         skip confirmation prompt
   -h/--help     this help
 Source: $SRC (upstream master)
-Arch:   CUDA_DOCKER_ARCH=$ARCH (P100=60, 1060=61)
+Arch:   CUDA_DOCKER_ARCH=$ARCH (RTX 3060, sm_86)
 EOF
 }
 
@@ -57,16 +57,16 @@ need docker; need git; need python3
 
 DATE="$(date +%Y-%m-%d)"
 STABLE_TAG="llama-server:stable-$DATE"
-log "backup current mini image and compose"
+log "backup current primary image and compose"
 if docker image inspect "$STABLE_TAG" >/dev/null 2>&1; then
   warn "$STABLE_TAG already exists, keeping it"
 else
-  current="$(docker inspect -f '{{.Config.Image}}' llm-server-mini 2>/dev/null || true)"
+  current="$(docker inspect -f '{{.Config.Image}}' llm-server 2>/dev/null || true)"
   if [[ -n "$current" ]] && docker image inspect "$current" >/dev/null 2>&1; then
     docker tag "$current" "$STABLE_TAG"
     log "  tagged $current -> $STABLE_TAG"
   else
-    warn "  could not determine the running mini image; no rollback tag made"
+    warn "  could not determine the running primary image; no rollback tag made"
   fi
 fi
 mkdir -p "$ROOT/compose-backup"
@@ -95,37 +95,37 @@ log "verify:"
 docker run --rm --entrypoint /app/llama-server "$TAG" --version || true
 
 if [[ $DEPLOY -eq 1 ]]; then
-  log "deploying secondary only -> $TAG"
-  # Rewrite only the image: line inside the `llama-server-mini:` service block.
+  log "deploying primary only -> $TAG"
+  # Rewrite only the image: line inside the `llama-server:` service block.
   python3 - "$COMPOSE" "$TAG" <<'PY'
 import re, sys
 path, tag = sys.argv[1], sys.argv[2]
 lines = open(path).readlines()
-in_mini, changed = False, []
+in_primary, changed = False, []
 for i, line in enumerate(lines):
-    if re.match(r'^  llama-server-mini:\s*(#.*)?$', line):
-        in_mini = True
+    if re.match(r'^  llama-server:\s*(#.*)?$', line):
+        in_primary = True
         continue
-    if in_mini and re.match(r'^  \S', line):
-        in_mini = False
-    if in_mini and re.match(r'^\s+image:\s*llama-server:', line):
+    if in_primary and re.match(r'^  \S', line):
+        in_primary = False
+    if in_primary and re.match(r'^\s+image:\s*llama-server:', line):
         indent = re.match(r'^(\s+)image:', line).group(1)
         lines[i] = f"{indent}image: {tag}\n"
         changed.append(i + 1)
 if len(changed) != 1:
-    sys.exit(f"expected exactly one image line under llama-server-mini, found {len(changed)}")
+    sys.exit(f"expected exactly one image line under llama-server, found {len(changed)}")
 open(path, "w").writelines(lines)
 print(f"  {path}:{changed[0]} -> {tag}")
 PY
-  ( cd "$ROOT" && docker compose -f "$COMPOSE" up -d --force-recreate llama-server-mini )
+  ( cd "$ROOT" && docker compose -f "$COMPOSE" up -d --force-recreate llama-server )
   h=""
   for _ in $(seq 1 60); do
-    h="$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8081/health 2>/dev/null || true)"
+    h="$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/health 2>/dev/null || true)"
     [[ "$h" == "200" ]] && break
     sleep 1
   done
-  echo "  mini health:    ${h:-000}"
-  echo "  primary health: $(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/health 2>/dev/null || true)"
+  echo "  primary health: ${h:-000}"
+  echo "  strata health:  $(curl -s -o /dev/null -w '%{http_code}' http://localhost:8090/health 2>/dev/null || true)"
   nvidia-smi --query-gpu=index,name,memory.used,memory.total --format=csv,noheader 2>/dev/null || true
 fi
 
