@@ -67,6 +67,8 @@ The server loads `ModelB` (if not already loaded) and uses its preset values unl
 - **Preset Consistency** – Keep `ctx-size`, `cache-type-k/v`, and `ubatch-size` consistent across models of similar size; otherwise the server may reject a preset that requests more layers than available VRAM.
 - **Testing Load/Unload** – Use `/models/load` and `/models/unload` endpoints to verify which model is active before sending production traffic.
 - **Documentation Source** – All flags are documented in `llama.cpp/README.md#parameters` and the `--samplers` section of the CLI help.
+- **CLI overrides** – Command-line flags (`docker-compose.yml` `command:`) beat INI preset values. To let individual presets differ, put the shared default in `[*]` and remove the conflicting CLI flag (e.g. `repeat-penalty = 1.1` in `[*]`, `repeat-penalty = 1.0` in the Qwen4/Swift sections).
+- **Qwen4/Swift presets (2027-01-02)** – Both use `moe-cache-mib = 2048`, `repeat-penalty = 1.0`, `reasoning_effort = xhigh`, `ctk/ctv = q4_0`, `ubatch-size = 512`, MTP `n-max = 2`. The Qwen4 block also reserves `mmproj` on CPU (`no-mmproj-offload = 1`). See [`docs/qwen4-swift-ggml-tuning-2027-01-02.md`](qwen4-swift-ggml-tuning-2027-01-02.md).
 
 ---
 

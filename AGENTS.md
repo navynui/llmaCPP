@@ -8,18 +8,18 @@ This file describes how AI coding agents (Copilot, Gemini, Claude, Cursor, etc.)
 
 `llmaCPP` is a **personal Docker deployment stack**. It orchestrates:
 
-1. **`llama-server`** — Primary llama.cpp (Betelgeuse fork) inference container on GPU 0 (NVIDIA GeForce RTX 3060 12 GB, sm_86, Port `8080`), image `llama-server:betelgeuse-dec30`.
+1. **`llama-server`** — Primary llama.cpp (upstream ggml-org) inference container on GPU 0 (NVIDIA GeForce RTX 3060 12 GB, sm_86, Port `8080`), image `llama-server:ggml-jan02`.
 2. **`llm-mobile`** — Web UI for server control, chat, benchmarking, and ComfyUI gateway (Port `8000`).
 3. **`comfyUI`** — Image generation container (Port `8188`) integrated via `llm-mobile`.
 
-The primary artifact is [`docker-compose.yml`](docker-compose.yml). Everything else (`source-betelgeuse/`, legacy fork sources, `models/`, `compose-backup/`, `script/`) is supporting material.
+The primary artifact is [`docker-compose.yml`](docker-compose.yml). Everything else (`source-ggml/`, legacy fork sources, `models/`, `compose-backup/`, `script/`) is supporting material.
 
 **Hardware (current):** single **NVIDIA GeForce RTX 3060 12 GB** (`GA106`, sm_86, CUDA compute 8.6), host driver `580.196.11`, CachyOS, 31 GiB RAM. The Intel UHD 630 iGPU drives the motherboard HDMI and is not a CUDA device. The old Tesla P100 16 GB (sm_60) and GTX 1060 6 GB (sm_61) were removed on 2026-12-30; there is no second GPU and no `llama-server-mini` service anymore.
 
-**Runtime build — Primary (Betelgeuse):**
-- **`source-betelgeuse/`** (`main` @ `f9ae1a96c`, `v0.10.1-116-gf9ae1a96c`, image `llama-server:betelgeuse-dec30`): Betelgeuse fork of llama.cpp (`https://github.com/Betelgeuse-AI/Betelgeuse`), built for **sm_86 only** with CUDA 13.3 (`nvidia/cuda:13.3.0-devel-ubuntu24.04` build / `13.3.0-runtime-ubuntu24.04` runtime), `GGML_CUDA_FA=ON`, `GGML_CUDA_GRAPHS=ON`, `GGML_NATIVE=OFF`, AVX2/FMA/BMI2/F16C. Includes `LLAMA_BUILD_INKLING2_ENGINE=ON`, `LLAMA_BUILD_SERVER=ON`, and BasinKV/Glimmer support. Server binary is `/app/bel-server` (symlinked as `/app/llama-server`). Router mode (`--models-preset /models/models.ini`, `--models-max 1`) and MTP/DFlash are supported.
-- Build via `./script/build-betelgeuse.sh`; it uses `Dockerfile.betelgeuse` (kept in the repo root) and requires the pinned BasinKV checkout in `source-betelgeuse/basinkv` at commit `b57cbb9e32d259c71356d2ab4ae47db08f2a8854` (`-DBEL_GLIMMER_BASINKV=/app/basinkv`). The upstream `.devops/cuda.Dockerfile` is not usable as-is because its `server` target expects `llama-server` while CMake produces `bel-server`.
-- **Legacy sources** (`source-kmic-68/`, `source-ggml/`, `source-thetom/`) are retired/history only. Their images (`kmic-dec-05`, `ggml-dec26`, `thetom-*`) target Pascal and are not used by the active compose.
+**Runtime build — Primary (upstream ggml-org):**
+- **`source-ggml/`** (HEAD `1642219b9`, 2027-01-02; image `llama-server:ggml-jan02`, upstream build `b13897-1642219b9`): upstream llama.cpp (`https://github.com/ggml-org/llama.cpp`), built for **sm_86 only** via `.devops/cuda.Dockerfile --target server --build-arg CUDA_DOCKER_ARCH=86`. Supports router mode (`--models-preset /models/models.ini`, `--models-max 1`), MTP (`draft-mtp`), DFlash, MoE expert cache, `--ple`/`--shard`, reasoning effort, and tools.
+- Build via `./script/build-ggml.sh` (retargeted to sm_86 and the primary `llama-server` service, including `--deploy`). Legacy P100/1060 settings are retired.
+- **Rollback / legacy**: `source-betelgeuse/` (`main` @ `f9ae1a96c`, image `llama-server:betelgeuse-dec30`) and the other retired sources (`source-kmic-68/`, `source-thetom/`) are history/rollback only. Betelgeuse was slower on decode than `ggml-jan02` for Swift-Qwen4 (see `docs/qwen4-swift-ggml-tuning-2027-01-02.md`); its images (`kmic-dec-05`, `thetom-*`) and the old Betelgeuse build script are not used by the active compose.
 
 ---
 
@@ -28,15 +28,15 @@ The primary artifact is [`docker-compose.yml`](docker-compose.yml). Everything e
 ```
 llmaCPP/
 ├── docker-compose.yml        # ← PRIMARY FILE. Edit this to change the running config.
-├── Dockerfile.betelgeuse     # Multi-stage build for the Betelgeuse server image (sm_86)
+├── Dockerfile.betelgeuse     # Legacy multi-stage build (Betelgeuse rollback image, sm_86)
 ├── models/
-│   ├── models.ini            # Primary (Betelgeuse) router presets
+│   ├── models.ini            # Primary (ggml-jan02) router presets
 │   └── *.gguf                # Binary model weights (git-ignored)
-├── source-betelgeuse/        # Betelgeuse build source + pinned basinkv/ (git-ignored)
+├── source-ggml/              # Active upstream ggml-org source (git-ignored)
+├── source-betelgeuse/        # Rollback Betelgeuse build source + pinned basinkv/ (git-ignored)
 ├── source-kmic-68/           # Retired Kmic-68 P100 fork source (git-ignored)
-├── source-ggml/              # Retired upstream ggml-org source (git-ignored)
 ├── source-thetom/            # Retired TheTom fork source (git-ignored)
-├── script/                   # build-betelgeuse.sh, legacy build-*.sh, bench/update scripts
+├── script/                   # build-ggml.sh (primary), build-betelgeuse.sh (rollback), bench/update scripts
 ├── llm_bench.db              # SQLite benchmark data (persisted via volume)
 └── compose-backup/           # Archived compose configs, DO NOT delete, useful for reference
 ```
@@ -47,7 +47,7 @@ llmaCPP/
 
 ### 1. `docker-compose.yml` is the source of truth
 - All changes to container configs, runtime parameters, ports, or volumes happen **only** in `docker-compose.yml`.
-- Do **not** hand-edit files inside `source-betelgeuse/` (or the retired fork sources). All are git-ignored build sources; put configuration in the compose file or `models/models.ini`.
+- Do **not** hand-edit files inside `source-ggml/`, `source-betelgeuse/`, or the retired fork sources. All are git-ignored build sources; put configuration in the compose file or `models/models.ini`.
 
 ### 2. Models directory is git-ignored
 - `models/` contains large binary GGUF files. Never suggest committing them.
@@ -58,7 +58,7 @@ The stack runs **one** inference container on the single RTX 3060:
 
 | Service | Container Name | Host Port | GPU | Image | INI Config | Role |
 |---|---|---|---|---|---|---|
-| `llama-server` | `llm-server` | 8080 | GPU 0 (RTX 3060 12 GB) | `llama-server:betelgeuse-dec30` | `models.ini` | Primary/router inference |
+| `llama-server` | `llm-server` | 8080 | GPU 0 (RTX 3060 12 GB) | `llama-server:ggml-jan02` | `models.ini` | Primary/router inference |
 
 `llama-server-mini` (GTX 1060, port 8081) was removed on 2026-12-30. `models/modelg.ini` is no longer referenced by compose.
 
@@ -76,14 +76,15 @@ Server-level flags live in the `command:` key; model-level flags (cache types, d
 | `--n-gpu-layers -1` / `ngl = 99` | Offload all layers to GPU |
 | `--ctx-size <n>` / `c = <n>` | Context window size in tokens |
 | `--flash-attn on` | Enable flash attention (keep in INI for router presets) |
-| `--cache-type-k / --cache-type-v` / `ctk` / `ctv` | KV cache quantization. Betelgeuse uses `q4_0`, `q8_0`, `f16` in current presets (NVFP4 also exists for BasinKV) |
+| `--cache-type-k / --cache-type-v` / `ctk` / `ctv` | KV cache quantization. Current Qwen4/Swift presets use `q4_0` (q8_0 K OOMs with 2048 MiB cache at 147456 ctx) |
 | `--ubatch-size <n>` | Physical micro-batch size |
 | `--threads <n>` | CPU threads |
 | `--load-mode none\|mlock` | Model load mode (Qwen presets override `[*]` mlock with `none`) |
 | `--lazy-mode on\|off` | Lazy loading (`off` for Qwen presets) |
 | `--override-tensor` / `ot` | Per-tensor buffer placement (e.g. `per_layer_token_embd=CPU`) |
 | `--n-cpu-moe` / `ncmoe` | Number of MoE experts/layers kept on CPU |
-| `--moe-cache-mib <n>` | Expert cache size in MiB (Qwen presets use `1024`) |
+| `--moe-cache-mib <n>` | Expert cache size in MiB (Qwen4/Swift presets use `2048`) |
+| `--no-mmproj-offload` / `no-mmproj-offload = 1` | Keep vision projector on CPU (required for Qwen4 with 2048 MiB expert cache on 12 GB) |
 | `--ple <file>` | Split PLE shard (`--shard` alias) |
 | `--reasoning` / `--reasoning-preserve` | Reasoning-mode controls |
 | `--device CUDA0` | Single CUDA device (only GPU 0 exists) |
@@ -105,7 +106,7 @@ Server-level flags live in the `command:` key; model-level flags (cache types, d
 - 12 GB VRAM is the hard budget: a Qwen4-35B-A3B preset (with expert cache + KV) and Strata cannot both hold their models at once.
 
 ### 6. KV cache type guidance
-- Current Betelgeuse presets use `q4_0` for K and V. Flash attention supports `q4_0`, `q8_0`, `f16`, `bf16`, `f8_e4m3` and (for BasinKV) `nvfp4`.
+- Current Qwen4/Swift presets use `q4_0` for K and V. Flash attention supports `q4_0`, `q8_0`, `f16`, `bf16`, `f8_e4m3`; `q8_0` K did not fit alongside the 2048 MiB expert cache at 147,456 ctx on the 12 GB card.
 - Legacy fork guidance (TurboQuant `turbo4/3/2`) applies only to the retired TheTom image and is not relevant to the active server.
 
 ### 7. `llm-mobile` environment variables
@@ -199,11 +200,11 @@ Notes that matter when running it:
 
 ## How to Switch Models
 
-### Primary Server (Betelgeuse / RTX 3060)
+### Primary Server (ggml-jan02 / RTX 3060)
 1. Copy current `docker-compose.yml` to `compose-backup/docker-compose-<description>.yml`
 2. Edit `models/models.ini` (router preset file; keep `device = CUDA0`, `split-mode = none`)
 3. Use the llm-mobile UI to reload the INI and load/unload the model
-4. Rebuild with `./script/build-betelgeuse.sh --tag <tag> --deploy` if the source image changed
+4. Rebuild with `./script/build-ggml.sh --tag <tag> --deploy` if the source image changed
 
 To change server-level parameters (threads, slots, etc.), edit the `command:` section of the
 `llama-server` service in `docker-compose.yml`. Cache types and other model-level flags belong in
@@ -237,9 +238,10 @@ Key rules:
 - [ ] Context size is within GPU memory budget (larger ctx = more VRAM cache)
 - [ ] `LLM_PROJECT_NAME` in `llm-mobile` matches the Compose project name used when deploying
 - [ ] If adding a new GPU-heavy service, verify `device_ids` doesn't conflict with the single GPU (and with Strata)
-- [ ] Primary uses the Betelgeuse image with `q4_0` KV (no TurboQuant on active presets)
-- [ ] Build with `./script/build-betelgeuse.sh` (sm_86 only); `source-betelgeuse/` has pinned `basinkv/`
-- [ ] `source-betelgeuse/` is a build source — no hand edits; keep configuration in compose/INI
+- [ ] Primary uses the `ggml-jan02` image with `q4_0` KV (no TurboQuant on active presets)
+- [ ] Build with `./script/build-ggml.sh` (sm_86 only); `source-ggml/` is the active source
+- [ ] `source-ggml/` is a build source — no hand edits; keep configuration in compose/INI
+- [ ] `mmproj` stays on CPU for Qwen4 (`no-mmproj-offload = 1`) when using the 2048 MiB expert cache
 
 ---
 
@@ -247,9 +249,9 @@ Key rules:
 
 | Path | Reason |
 |---|---|
-| `source-betelgeuse/` | Betelgeuse fork clone the primary image is built from (git-ignored, rebuilt via Docker); includes pinned `basinkv/` |
+| `source-ggml/` | Active upstream ggml-org clone the primary `ggml-jan02` image is built from (git-ignored, rebuilt via Docker) |
+| `source-betelgeuse/` | Rollback Betelgeuse fork clone (git-ignored, rebuilt via Docker); includes pinned `basinkv/` |
 | `source-kmic-68/` | Retired Kmic-68 P100 fork clone (git-ignored, historical) |
-| `source-ggml/` | Retired upstream ggml-org clone (git-ignored, historical) |
 | `source-thetom/` | Retired TheTom fork clone (git-ignored, historical) |
 | `models/*.gguf` | Binary model weights, git-ignored |
 | `.git/` | Version control internals |

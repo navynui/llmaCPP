@@ -8,7 +8,7 @@ The system consists of three main components:
 
 | Component | Role | Details |
 |---|---|---|
-| **`llama-server`** (Primary) | Core LLM Server | Betelgeuse llama.cpp inference backend on GPU 0 (RTX 3060 12 GB), Port `8080`. Router mode via `models.ini`. |
+| **`llama-server`** (Primary) | Core LLM Server | Upstream ggml-org llama.cpp inference backend (`ggml-jan02`) on GPU 0 (RTX 3060 12 GB), Port `8080`. Router mode via `models.ini`. |
 | **`llm-mobile`** | Web Control Panel | UI for server control, chat, benchmarking, model management, and ComfyUI gateway (Port `8000`). Also drives the **Strata** server (Port `8090`). |
 | **`comfyUI`** | Image Generation | Third-party container for single/batch image generation (Port `8188`). |
 | **Strata** (`strata`) | Third inference endpoint | Qwen4-35B-A3B GSQ-RCO models on the RTX 3060, Port `8090`. Deployed from `~/dev/strata`, not part of this stack — `llm-mobile` only reaches it over the published port. |
@@ -20,9 +20,11 @@ The Strata row in the UI (Port `8090`) is container **`strata`**, image
 with the `strata-q4-lite` engine. The panel steers it by container name, and identifies a Strata
 server by **port 8090**, so nothing above the name changed. See `AGENTS.md` §7b.
 
-The primary runs the **Betelgeuse fork** (`llama-server:betelgeuse-dec30`, source in `source-betelgeuse/`),
-built for sm_86 / CUDA 13.3 with MTP, DFlash, BasinKV, Glimmer support, and router mode. See
-`AGENTS.md` for build details and `Dockerfile.betelgeuse` / `script/build-betelgeuse.sh`.
+The primary runs **upstream ggml-org llama.cpp** (`llama-server:ggml-jan02`, source in `source-ggml/`
+at `1642219b9`, build `b13897-1642219b9`), built for sm_86 / CUDA 13.3 with MTP, DFlash, MoE expert
+cache, and router mode. The Betelgeuse fork (`llama-server:betelgeuse-dec30`, `source-betelgeuse/`)
+is kept as rollback only. See `AGENTS.md` for build details and `script/build-ggml.sh` /
+`script/build-betelgeuse.sh`.
 
 ## Key Features
 
@@ -38,13 +40,15 @@ built for sm_86 / CUDA 13.3 with MTP, DFlash, BasinKV, Glimmer support, and rout
 ## Repository Layout
 
 - `docker-compose.yml`: Primary configuration for all containers (`llama-server`, `llm-mobile`, `comfyui`).
-- `Dockerfile.betelgeuse`: Multi-stage build for the Betelgeuse server image (sm_86 / CUDA 13.3).
+- `Dockerfile.betelgeuse`: Legacy multi-stage build for the Betelgeuse rollback image (sm_86 / CUDA 13.3).
 - `models/`: GGUF model weights (git-ignored).
 - `models/models.ini`: Model preset config for the primary router.
-- `source-betelgeuse/`: Betelgeuse fork build source plus pinned `basinkv/` (git-ignored) — primary image.
-- `source-kmic-68/`, `source-ggml/`, `source-thetom/`: retired Pascal-era fork sources (git-ignored, historical only).
-- `script/`: `build-betelgeuse.sh`, legacy build scripts, `bench-image-ab.sh`, and `update-models.sh` — syncs the served model lists into the OpenCode / Pi / Hermes agent configs (Strata included; see `AGENTS.md` §7c).
+- `source-ggml/`: Active upstream ggml-org build source (git-ignored) — primary image.
+- `source-betelgeuse/`: Rollback Betelgeuse fork source plus pinned `basinkv/` (git-ignored).
+- `source-kmic-68/`, `source-thetom/`: retired Pascal-era fork sources (git-ignored, historical only).
+- `script/`: `build-ggml.sh` (primary), `build-betelgeuse.sh` (rollback), legacy build scripts, `bench-image-ab.sh`, and `update-models.sh` — syncs the served model lists into the OpenCode / Pi / Hermes agent configs (Strata included; see `AGENTS.md` §7c).
 - `docs/mtp-ab-procedure.md`: Reversible MTP weight-swap + A/B benchmark procedure (harness at `benchmark_results/mtp-ab/bench_ab.py`).
+- `docs/qwen4-swift-ggml-tuning-2027-01-02.md`: Qwen4/Swift-Qwen4 tuning notes, research sources, sweep results, and preset rationale for `ggml-jan02`.
 - `compose-backup/`: Archived and experimental configurations.
 
 ## Quick Start
@@ -59,10 +63,9 @@ Access the **llm-mobile** UI at `http://localhost:8000` to control the LLM serve
 
 ### Build the image
 ```bash
-./script/build-betelgeuse.sh --tag llama-server:betelgeuse-dec30 --deploy
+./script/build-ggml.sh --tag llama-server:ggml-jan02 --deploy
 ```
-The script builds `source-betelgeuse/` for sm_86 with `Dockerfile.betelgeuse` and requires the pinned
-BasinKV checkout at `source-betelgeuse/basinkv` (`b57cbb9e32d259c71356d2ab4ae47db08f2a8854`).
+The script builds `source-ggml/` upstream llama.cpp for sm_86 (`CUDA_DOCKER_ARCH=86`, `--target server`) and can recreate the primary `llama-server` service. The old Betelgeuse rollback image is built with `./script/build-betelgeuse.sh` (requires pinned BasinKV at `source-betelgeuse/basinkv`).
 
 ## Configuration Note
 
